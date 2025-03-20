@@ -134,13 +134,38 @@ def luminance_fun(sky_type, patch_az, patch_el, sun_az, sun_el, zenith_lum):
     rel_lum = phi * indicatrix / (phi_zenith * indicatrix_zenith)
 
     # Absolute luminance
-    lum = rel_lum * zenith_luminance
+    lum = rel_lum * zenith_lum
 
     return lum
 
 def compute_luminance(sky_type, patch_az, patch_el, sun_az, sun_el, zenith_lum):
     v_luminance_fun = np.vectorize(luminance_fun)
     return v_luminance_fun(sky_type, patch_az, patch_el, sun_az, sun_el, zenith_lum)
+
+def plot_luminance_map(az, el, lum, az_s=None, el_s=None, luminance_or_radiance='radiance'):
+    lum_min = np.min(lum)
+    lum_max = np.max(lum)
+
+    fig = plt.figure()
+    ax = fig.gca()
+
+    c = ax.pcolor(az, el, lum, vmin=lum_min, vmax=lum_max)
+    ax.set_xlabel('Azimuth [deg]')
+    ax.set_ylabel('Elevation [deg]')
+
+    cbar = fig.colorbar(c, ax=ax)
+    if luminance_or_radiance == 'luminance':
+        cbar_label = 'Luminance [cd/m²]'
+    elif luminance_or_radiance == 'radiance':
+        cbar_label = 'Radiance [W/(m²⋅sr)]'
+    cbar.set_label(cbar_label)
+
+    if (az_s is not None) and (el_s is not None):
+        ax.plot(az_s, el_s, 'ro', label='Sun position')
+        ax.legend()
+
+    plt.show()
+
 standard_skies = pd.read_csv(os.path.join('..', 'INPUTS', 'CIE_standard_skies.csv'))
 
 print(compute_gradation(1, 1, 90) == 1)
@@ -156,6 +181,7 @@ el_s = 38.02  # [°]
 az_s = 147.67  # [°] 145° is south-east
 zenith_luminance = 4404  # cd/m²
 
-lum = luminance_fun(sky_type, az, el, az_s, el_s, zenith_luminance)
 lum = compute_luminance(sky_type, az_meshgrid.flatten(), el_meshgrid.flatten(), az_s, el_s, zenith_luminance)
 
+# Plot with pcolor
+plot_luminance_map(az, el, lum.reshape(az_meshgrid.shape), az_s, el_s, luminance_or_radiance='luminance')
