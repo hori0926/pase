@@ -8,8 +8,10 @@ import matplotlib
 matplotlib.use('TkAgg')
 
 from MODULES.conversion_functions import sph_to_cart
+from MODULES.ENVIRONMENT.sky_model import ReinhartSky
 
 logger = logging.getLogger(__name__)
+logger.setLevel('DEBUG')
 
 def compute_sph_angular_dist(Z, Z_s, az, az_s):
     """
@@ -178,6 +180,62 @@ def plot_luminance_map(az, el, lum, az_s=None, el_s=None, luminance_or_radiance=
 
     plt.show()
 
+def plot_all_skies(polar=True, luminance_or_radiance='luminance', colormap='jet'):
+    az = np.arange(0, 360, step=5)  # [°]
+    el = np.arange(0, 90, step=5)  # [°]
+    az_meshgrid, el_meshgrid = np.meshgrid(az, el)
+
+    el_s = 38.02  # [°]
+    az_s = 147.67  # [°] 145° is south-east
+    zenith_luminance = 4404  # cd/m²
+
+    fig, axs = plt.subplots(3, 5,
+                            figsize=(14, 8),
+                            subplot_kw=dict(polar=polar))
+
+    sky_types = np.arange(1, 16)
+    for sky_type in sky_types:
+        lum = compute_luminance(sky_type, az_meshgrid.flatten(), el_meshgrid.flatten(), az_s, el_s, zenith_luminance)
+
+        lum_min = np.min(lum)
+        lum_max = np.max(lum)
+
+        ax_row = int(np.floor((sky_type-1)/5))
+        ax_col = (sky_type-1) % 5
+        print(f'{sky_type=}', f'{ax_row=}', f'{ax_col=}')
+
+        ax = axs[ax_row, ax_col]
+        if polar:
+            c = ax.pcolor(np.deg2rad(az), 90-el, lum.reshape(az_meshgrid.shape), vmin=lum_min, vmax=lum_max, cmap=colormap)
+        else:
+            c = ax.pcolor(az, el, lum.reshape(az_meshgrid.shape), vmin=lum_min, vmax=lum_max, cmap=colormap)
+
+            ax.set_xlabel('Azimuth [deg]')
+            ax.set_ylabel('Zenith [deg]')
+
+        ax.title.set_text(f'Sky type {sky_type}')
+
+        # Set N at the top, E to the right
+        ax.set_theta_zero_location('N')
+        ax.set_theta_direction(-1)
+
+        fig.colorbar(c, ax=ax)
+
+        if (az_s is not None) and (el_s is not None):
+            if polar:
+                ax.plot(np.deg2rad(az_s), 90-el_s, 'ro', markeredgecolor='yellow', label='Sun position')
+            else:
+                ax.plot(az_s, 90-el_s, 'ro', markeredgecolor='yellow', label='Sun position')
+
+    if luminance_or_radiance == 'luminance':
+        fig_title = 'Luminance [cd/m²]'
+    elif luminance_or_radiance == 'radiance':
+        fig_title = 'Radiance [W/(m²⋅sr)]'
+    fig.suptitle(fig_title + ' (azimuth-zenith)')
+
+    plt.tight_layout()
+    plt.show()
+
 standard_skies = pd.read_csv(os.path.join('..', 'INPUTS', 'CIE_standard_skies.csv'))
 
 print(compute_gradation(1, 1, 90) == 1)
@@ -196,4 +254,6 @@ zenith_luminance = 4404  # cd/m²
 lum = compute_luminance(sky_type, az_meshgrid.flatten(), el_meshgrid.flatten(), az_s, el_s, zenith_luminance)
 
 # Plot with pcolor
-plot_luminance_map(az, el, lum.reshape(az_meshgrid.shape), az_s, el_s, luminance_or_radiance='luminance')
+plot_luminance_map(az, el, lum.reshape(az_meshgrid.shape), az_s, el_s, luminance_or_radiance='luminance', polar=True)
+
+plot_all_skies()
