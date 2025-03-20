@@ -151,11 +151,11 @@ def plot_luminance_map(az, el, lum, az_s=None, el_s=None, luminance_or_radiance=
     fig = plt.figure()
     if polar:
         ax = fig.add_subplot(111, polar=True)
-        c = ax.pcolor(np.deg2rad(az), 90-el, lum, vmin=lum_min, vmax=lum_max)
+        c = ax.pcolormesh(np.deg2rad(az), 90-el, lum, vmin=lum_min, vmax=lum_max)
     else:
         ax = fig.gca()
 
-        c = ax.pcolor(az, el, lum, vmin=lum_min, vmax=lum_max)
+        c = ax.pcolormesh(az, el, lum, vmin=lum_min, vmax=lum_max)
 
         ax.set_xlabel('Azimuth [deg]')
         ax.set_ylabel('Zenith angle [deg]')
@@ -206,9 +206,9 @@ def plot_all_skies(polar=True, luminance_or_radiance='luminance', colormap='jet'
 
         ax = axs[ax_row, ax_col]
         if polar:
-            c = ax.pcolor(np.deg2rad(az), 90-el, lum.reshape(az_meshgrid.shape), vmin=lum_min, vmax=lum_max, cmap=colormap)
+            c = ax.pcolormesh(np.deg2rad(az), 90-el, lum.reshape(az_meshgrid.shape), vmin=lum_min, vmax=lum_max, cmap=colormap)
         else:
-            c = ax.pcolor(az, el, lum.reshape(az_meshgrid.shape), vmin=lum_min, vmax=lum_max, cmap=colormap)
+            c = ax.pcolormesh(az, el, lum.reshape(az_meshgrid.shape), vmin=lum_min, vmax=lum_max, cmap=colormap)
 
             ax.set_xlabel('Azimuth [deg]')
             ax.set_ylabel('Zenith [deg]')
@@ -253,7 +253,7 @@ zenith_luminance = 4404  # cd/m²
 
 lum = compute_luminance(sky_type, az_meshgrid.flatten(), el_meshgrid.flatten(), az_s, el_s, zenith_luminance)
 
-# Plot with pcolor
+# Plot with pcolormesh
 plot_luminance_map(az, el, lum.reshape(az_meshgrid.shape), az_s, el_s, luminance_or_radiance='luminance', polar=True)
 
 plot_all_skies()
