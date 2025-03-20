@@ -42,8 +42,8 @@ def gradation_fun(a, b, Z):
     """
     Gradation function defined to be vectorized in compute_gradation().
     Args:
-        a: gradation parameter [-]
-        b: gradation parameter [-]
+        a: Horizon-zenith gradient (gradation parameter) [-]
+        b: Gradient intensity (gradation parameter) [-]
         Z: zenith angle [rad]
 
     Returns:
@@ -58,8 +58,8 @@ def compute_gradation(a, b, Z):
     """
     Computes the gradation function based on vectorized gradation_fun function.
     Args:
-        a: gradation parameter [-]
-        b: gradation parameter [-]
+        a: Horizon-zenith gradient (gradation parameter) [-]
+        b: Gradient intensity (gradation parameter) [-]
         Z: Zenith angle [deg]. Type : Nx1 array
 
     Returns:
@@ -75,9 +75,9 @@ def scattering_indicatrix_fun(c, d, e, x):
     """
 
     Args:
-        c: scattering parameter [-]
-        d: scattering parameter [-]
-        e: scattering parameter [-]
+        c: Circumsolar intensity (scattering parameter) [-]
+        d: Circumsolar radius (scattering parameter) [-]
+        e: Backscattering effect (scattering parameter) [-]
         x: angle (sphericla angular distance or zenith, i.e. 0) [rad]
     Returns:
         Scattering indicatrix value
@@ -91,11 +91,11 @@ def get_sky_params(standard_sky):
         standard_sky: Dataframe of length 1 with standard sky information
 
     Returns:
-        a: gradation parameter [-]
-        b: gradation parameter [-]
-        c: scattering parameter [-]
-        d: scattering parameter [-]
-        e: scattering parameter [-]
+        a: Horizon-zenith gradient (gradation parameter) [-]
+        b: Gradient intensity (gradation parameter) [-]
+        c: Circumsolar intensity (scattering parameter) [-]
+        d: Circumsolar radius (scattering parameter) [-]
+        e: Backscattering effect (scattering parameter) [-]
     """
 
     a = standard_sky['a'].values[0]
