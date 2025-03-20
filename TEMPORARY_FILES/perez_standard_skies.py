@@ -142,16 +142,21 @@ def compute_luminance(sky_type, patch_az, patch_el, sun_az, sun_el, zenith_lum):
     v_luminance_fun = np.vectorize(luminance_fun)
     return v_luminance_fun(sky_type, patch_az, patch_el, sun_az, sun_el, zenith_lum)
 
-def plot_luminance_map(az, el, lum, az_s=None, el_s=None, luminance_or_radiance='radiance'):
+def plot_luminance_map(az, el, lum, az_s=None, el_s=None, luminance_or_radiance='radiance', polar=True):
     lum_min = np.min(lum)
     lum_max = np.max(lum)
 
     fig = plt.figure()
-    ax = fig.gca()
+    if polar:
+        ax = fig.add_subplot(111, polar=True)
+        c = ax.pcolor(np.deg2rad(az), 90-el, lum, vmin=lum_min, vmax=lum_max)
+    else:
+        ax = fig.gca()
 
-    c = ax.pcolor(az, el, lum, vmin=lum_min, vmax=lum_max)
-    ax.set_xlabel('Azimuth [deg]')
-    ax.set_ylabel('Elevation [deg]')
+        c = ax.pcolor(az, el, lum, vmin=lum_min, vmax=lum_max)
+
+        ax.set_xlabel('Azimuth [deg]')
+        ax.set_ylabel('Zenith angle [deg]')
 
     cbar = fig.colorbar(c, ax=ax)
     if luminance_or_radiance == 'luminance':
@@ -161,8 +166,15 @@ def plot_luminance_map(az, el, lum, az_s=None, el_s=None, luminance_or_radiance=
     cbar.set_label(cbar_label)
 
     if (az_s is not None) and (el_s is not None):
-        ax.plot(az_s, el_s, 'ro', label='Sun position')
+        if polar:
+            ax.plot(np.deg2rad(az_s), 90-el_s, 'ro', label='Sun position')
+        else:
+            ax.plot(az_s, el_s, 'ro', label='Sun position')
         ax.legend()
+
+    # Set N at the top, E to the right
+    ax.set_theta_zero_location('N')
+    ax.set_theta_direction(-1)
 
     plt.show()
 
@@ -173,7 +185,7 @@ print(compute_gradation(1, 1, 90) == 1)
 # Example from the paper
 sky_type = 11
 
-az = np.arange(0, 180, step=10)  # [°]
+az = np.arange(0, 360, step=5)  # [°]
 el = np.arange(0, 90, step=5)  # [°]
 az_meshgrid, el_meshgrid = np.meshgrid(az, el)
 
