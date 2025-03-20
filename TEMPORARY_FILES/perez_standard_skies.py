@@ -1,0 +1,156 @@
+import logging
+import math
+import numpy as np
+import os
+import pandas as pd
+from matplotlib import pyplot as plt
+import matplotlib
+matplotlib.use('TkAgg')
+
+from MODULES.conversion_functions import sph_to_cart
+
+logger = logging.getLogger(__name__)
+
+def compute_sph_angular_dist(Z, Z_s, az, az_s):
+    """
+
+    Args:
+        Z: Sky patch zenith angle [deg]
+        Z_s: Solar zenith angle [deg]
+        az: Sky patch azimuth angle from north [deg]
+        az_s: Solar azimuth angle from north [deg]
+
+    Returns:
+        chi: Spherical angular distance [rad]
+    """
+
+    # Convert all angles from degrees to radians
+    Z = np.deg2rad(Z)
+    Z_s = np.deg2rad(Z_s)
+    az = np.deg2rad(az)
+    az_s = np.deg2rad(az_s)
+
+    # Absolute difference in azimuth angles
+    Az = np.abs(az-az_s)
+
+    # Angular distance chi
+    chi = np.arccos(np.cos(Z_s) * np.cos(Z) + np.sin(Z_s)*np.sin(Z)*np.cos(Az))
+
+    return chi
+
+def gradation_fun(a, b, Z):
+    """
+    Gradation function defined to be vectorized in compute_gradation().
+    Args:
+        a: gradation parameter [-]
+        b: gradation parameter [-]
+        Z: zenith angle [rad]
+
+    Returns:
+        Gradation value.
+    """
+    if math.isclose(Z, np.pi/2):
+        return 1
+    else:
+        return 1 + a*np.exp(b/np.cos(Z))
+
+def compute_gradation(a, b, Z):
+    """
+    Computes the gradation function based on vectorized gradation_fun function.
+    Args:
+        a: gradation parameter [-]
+        b: gradation parameter [-]
+        Z: Zenith angle [deg]. Type : Nx1 array
+
+    Returns:
+        gradation function result
+    """
+    v_gradation = np.vectorize(gradation_fun)
+
+    Z = np.deg2rad(Z)
+
+    return v_gradation(a, b, Z)
+
+def scattering_indicatrix_fun(c, d, e, x):
+    """
+
+    Args:
+        c: scattering parameter [-]
+        d: scattering parameter [-]
+        e: scattering parameter [-]
+        x: angle (sphericla angular distance or zenith, i.e. 0) [rad]
+    Returns:
+        Scattering indicatrix value
+    """
+    return 1 + c * (np.exp(d*x) - np.exp(d*np.pi/2)) + e * (np.cos(x))**2
+
+def get_sky_params(standard_sky):
+    """
+
+    Args:
+        standard_sky: Dataframe of length 1 with standard sky information
+
+    Returns:
+        a: gradation parameter [-]
+        b: gradation parameter [-]
+        c: scattering parameter [-]
+        d: scattering parameter [-]
+        e: scattering parameter [-]
+    """
+
+    a = standard_sky['a'].values[0]
+    b = standard_sky['b'].values[0]
+    c = standard_sky['c'].values[0]
+    d = standard_sky['d'].values[0]
+    e = standard_sky['e'].values[0]
+
+    return a, b, c, d, e
+
+def luminance_fun(sky_type, patch_az, patch_el, sun_az, sun_el, zenith_lum):
+    # Standard sky parameters and description
+    standard_sky = standard_skies.loc[standard_skies['Type'] == sky_type]
+
+    # Sky model parameters
+    a, b, c, d, e = get_sky_params(standard_sky)
+
+    # Elevation to zenith (sky patch)
+    Z = 90 - patch_el  # [deg]
+
+    # Elevation to zenith (Sun)
+    Z_s = 90 - sun_el  # [deg]
+
+    # Spherical angular dist
+    chi = compute_sph_angular_dist(Z, Z_s, patch_az, sun_az)
+
+    # Gradation
+    phi = compute_gradation(a, b, Z)
+    phi_zenith = compute_gradation(a, b, Z=0)
+
+    # Indicatrix
+    indicatrix = scattering_indicatrix_fun(c, d, e, chi)
+    indicatrix_zenith = scattering_indicatrix_fun(c, d, e, np.deg2rad(Z_s))
+
+    # Relative luminance
+    rel_lum = phi * indicatrix / (phi_zenith * indicatrix_zenith)
+
+    # Absolute luminance
+    lum = rel_lum * zenith_luminance
+
+    return lum
+
+standard_skies = pd.read_csv(os.path.join('..', 'INPUTS', 'CIE_standard_skies.csv'))
+
+print(compute_gradation(1, 1, 90) == 1)
+
+# Example from the paper
+sky_type = 11
+
+az = np.array([130, 120])  # [°]
+el = np.array([10, 20])  # [°]
+az, el = np.meshgrid(az, el)
+
+el_s = 38.02  # [°]
+az_s = 147.67  # [°]
+zenith_luminance = 4404  # cd/m²
+
+lum = luminance_fun(sky_type, az, el, az_s, el_s, zenith_luminance)
