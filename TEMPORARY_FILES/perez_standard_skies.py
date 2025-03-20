@@ -138,6 +138,9 @@ def luminance_fun(sky_type, patch_az, patch_el, sun_az, sun_el, zenith_lum):
 
     return lum
 
+def compute_luminance(sky_type, patch_az, patch_el, sun_az, sun_el, zenith_lum):
+    v_luminance_fun = np.vectorize(luminance_fun)
+    return v_luminance_fun(sky_type, patch_az, patch_el, sun_az, sun_el, zenith_lum)
 standard_skies = pd.read_csv(os.path.join('..', 'INPUTS', 'CIE_standard_skies.csv'))
 
 print(compute_gradation(1, 1, 90) == 1)
@@ -145,12 +148,14 @@ print(compute_gradation(1, 1, 90) == 1)
 # Example from the paper
 sky_type = 11
 
-az = np.array([130, 120])  # [°]
-el = np.array([10, 20])  # [°]
-az, el = np.meshgrid(az, el)
+az = np.arange(0, 180, step=10)  # [°]
+el = np.arange(0, 90, step=5)  # [°]
+az_meshgrid, el_meshgrid = np.meshgrid(az, el)
 
 el_s = 38.02  # [°]
-az_s = 147.67  # [°]
+az_s = 147.67  # [°] 145° is south-east
 zenith_luminance = 4404  # cd/m²
 
 lum = luminance_fun(sky_type, az, el, az_s, el_s, zenith_luminance)
+lum = compute_luminance(sky_type, az_meshgrid.flatten(), el_meshgrid.flatten(), az_s, el_s, zenith_luminance)
+
