@@ -135,10 +135,7 @@ def luminance_fun(sky_type, patch_az, patch_el, sun_az, sun_el, zenith_lum):
     # Relative luminance
     rel_lum = phi * indicatrix / (phi_zenith * indicatrix_zenith)
 
-    # Absolute luminance
-    lum = rel_lum * zenith_lum
-
-    return lum
+    return rel_lum
 
 def compute_luminance(sky_type, patch_az, patch_el, sun_az, sun_el, zenith_lum):
     v_luminance_fun = np.vectorize(luminance_fun)
