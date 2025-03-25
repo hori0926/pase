@@ -233,22 +233,26 @@ def plot_all_skies(polar=True, luminance_or_radiance='luminance', colormap='jet'
     plt.tight_layout()
     plt.show()
 
-standard_skies = pd.read_csv(os.path.join('..', 'INPUTS', 'CIE_standard_skies.csv'))
+if __name__ == '__main__':
 
-print(compute_gradation(1, 1, 90) == 1)
+    standard_skies = pd.read_csv(os.path.join('..', 'INPUTS', 'CIE_standard_skies.csv'))
 
-# Example from the paper
-sky_type = 11
+    # Example from the paper
+    sky_type = 2
 
-az = np.arange(0, 360, step=5)  # [°]
-el = np.arange(0, 90, step=5)  # [°]
-az_meshgrid, el_meshgrid = np.meshgrid(az, el)
+    # az = np.arange(0, 360, step=5)  # [°]
+    # el = np.arange(0, 90, step=5)  # [°]
+    sky = ReinhartSky(MF=2).reinhart_patches
+    az = sky['az']
+    el = sky['el']
+    az_meshgrid, el_meshgrid = np.meshgrid(az, el)
 
-el_s = 38.02  # [°]
-az_s = 147.67  # [°] 145° is south-east
-zenith_luminance = 4404  # cd/m²
+    el_s = 38.02  # [°]
+    az_s = 147.67  # [°] 145° is south-east
+    zenith_luminance = 4404  # cd/m²
 
-lum = compute_luminance(sky_type, az_meshgrid.flatten(), el_meshgrid.flatten(), az_s, el_s, zenith_luminance)
+    rel_lum = compute_luminance(sky_type, az_meshgrid.flatten(), el_meshgrid.flatten(), az_s, el_s, zenith_luminance)
+    lum = rel_lum * zenith_luminance
 
 # Plot with pcolormesh
 plot_luminance_map(az, el, lum.reshape(az_meshgrid.shape), az_s, el_s, luminance_or_radiance='luminance', polar=True)
