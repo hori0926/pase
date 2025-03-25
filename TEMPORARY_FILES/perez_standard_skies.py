@@ -3,6 +3,7 @@ import math
 import numpy as np
 import os
 import pandas as pd
+import pyvista as pv
 from matplotlib import pyplot as plt
 import matplotlib
 matplotlib.use('TkAgg')
@@ -108,7 +109,7 @@ def get_sky_params(standard_sky):
 
     return a, b, c, d, e
 
-def luminance_fun(sky_type, patch_az, patch_el, sun_az, sun_el, zenith_lum):
+def luminance_fun(sky_type, patch_az, patch_el, sun_az, sun_el):
     # Standard sky parameters and description
     standard_sky = standard_skies.loc[standard_skies['Type'] == sky_type]
 
@@ -178,8 +179,12 @@ def plot_luminance_map(az, el, lum, az_s=None, el_s=None, luminance_or_radiance=
     plt.show()
 
 def plot_all_skies(polar=True, luminance_or_radiance='luminance', colormap='jet'):
+    # sky = ReinhartSky().reinhart_patches
+    # az = sky['az']
+    # el = sky['el']
     az = np.arange(0, 360, step=5)  # [°]
     el = np.arange(0, 90, step=5)  # [°]
+
     az_meshgrid, el_meshgrid = np.meshgrid(az, el)
 
     el_s = 38.02  # [°]
@@ -233,6 +238,47 @@ def plot_all_skies(polar=True, luminance_or_radiance='luminance', colormap='jet'
     plt.tight_layout()
     plt.show()
 
+def plot_3D(sky, rel_lum):
+
+    sky['patch_bound_el_low'] = sky['el'] - sky['d_el'] / 2
+    sky['patch_bound_el_up'] = sky['el'] + sky['d_el'] / 2
+    sky['patch_bound_az_low'] = sky['az'] - sky['d_az'] / 2
+    sky['patch_bound_az_up'] = sky['az'] + sky['d_az'] / 2
+    print(sky['patch_bound_el_up'].iloc[-1])
+    # Fix elevation for top patch
+    sky['patch_bound_el_up'].iloc[-1] = 90
+    print(sky['patch_bound_el_up'].iloc[len(sky) - 1])
+
+    # Vertical levels
+    # in this case a single level slightly above the surface of a sphere
+    RADIUS = 1
+    levels = [RADIUS * 1.01]
+
+    xx_bounds = np.concatenate([sky['patch_bound_az_low'].values,
+                                [sky['patch_bound_az_up'].values[
+                                     -1]]])  # az
+    xx_bounds[-2:-1] += 180
+    yy_bounds = np.concatenate([sky['patch_bound_el_low'].values,
+                                [sky['patch_bound_el_up'].values[
+                                     -1]]])  # el
+
+    grid_scalar = pv.grid_from_sph_coords(xx_bounds, 90 - yy_bounds, levels)
+
+    # And fill its cell arrays with the scalar data
+    grid_scalar.cell_data["Luminance relative to zenith"] = np.array(
+        rel_lum.reshape(az_meshgrid.shape)).swapaxes(-2, -1).ravel("C")
+
+    # Prepare the Sun
+    xyz_sun = sph_to_cart('deg', azimut=az_s, elev=el_s, zenith_angle=None,
+                          dist=RADIUS)
+    sun_mesh = pv.Sphere(radius=RADIUS / 20, center=xyz_sun)
+
+    # Make a plot
+    p = pv.Plotter()
+    p.add_mesh(sun_mesh, color='yellow')
+    p.add_mesh(grid_scalar, opacity=0.8, cmap="jet")
+    p.show()
+
 if __name__ == '__main__':
 
     standard_skies = pd.read_csv(os.path.join('..', 'INPUTS', 'CIE_standard_skies.csv'))
@@ -242,7 +288,7 @@ if __name__ == '__main__':
 
     # az = np.arange(0, 360, step=5)  # [°]
     # el = np.arange(0, 90, step=5)  # [°]
-    sky = ReinhartSky(MF=2).reinhart_patches
+    sky = ReinhartSky(MF=1).reinhart_patches
     az = sky['az']
     el = sky['el']
     az_meshgrid, el_meshgrid = np.meshgrid(az, el)
@@ -254,7 +300,12 @@ if __name__ == '__main__':
     rel_lum = compute_luminance(sky_type, az_meshgrid.flatten(), el_meshgrid.flatten(), az_s, el_s, zenith_luminance)
     lum = rel_lum * zenith_luminance
 
-# Plot with pcolormesh
-plot_luminance_map(az, el, lum.reshape(az_meshgrid.shape), az_s, el_s, luminance_or_radiance='luminance', polar=True)
+    # Plot with pcolormesh
+    plot_luminance_map(az, el, lum.reshape(az_meshgrid.shape), az_s, el_s, luminance_or_radiance='luminance', polar=True)
 
-plot_all_skies()
+    # Plot all 15 standard skies in a (5, 3) subplots figure (takes a couple of minutes)
+    # plot_all_skies()
+
+    # Plot with PyVista
+    plot_3D(sky, rel_lum)
+
