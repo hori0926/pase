@@ -5,9 +5,11 @@ Paper openly available on Researchgate: https://www.google.com/url?sa=t&source=w
 
 """
 
+import cProfile
 import logging
 import math
 import numpy as np
+import os
 import pandas as pd
 from matplotlib import pyplot as plt
 import matplotlib
@@ -266,8 +268,20 @@ class ReinhartSky:
 
 
 if __name__ == '__main__':
-    sky = ReinhartSky(MF=1)
-    sky.scatter_2D()
-    sky.scatter_2D(text_id=True)
-    sky.scatter_3D()
-    sky.scatter_3D(text_id=True)
+    MF = 32
+    profile_flag = True
+    MFs = [1, 2]
+    for MF in MFs:
+        if profile_flag:
+            profile_output = os.path.join('..', '..', 'OUTPUTS', 'profiling', f'cprofile_output_sky_model_MF{MF}.prof')
+            cProfile.run(f"ReinhartSky(MF={MF})", profile_output, sort='tottime')
+        else:
+            sky = ReinhartSky(MF=MF)
+            if MF == 1:
+                text_id = True
+            else:
+                text_id = False
+
+            if MF < 8:
+                sky.scatter_2D(text_id=text_id)
+                sky.scatter_3D(text_id=text_id)

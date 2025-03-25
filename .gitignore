@@ -4,13 +4,17 @@
 
 *.png
 
+# PyCharm project folder
 .idea/
 
 *.csv
 
-
+# STICS related files
 *.sti
 *param_files/*
 *default/*
 *logs/*
 *STICS/*
+
+# Profiling outputs
+*.prof
