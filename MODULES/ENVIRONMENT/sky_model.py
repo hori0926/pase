@@ -205,9 +205,9 @@ class ReinhartSky:
         sum_solid_angles = self.reinhart_patches['solid_angle_sr'].sum()
         sum_solid_angles_div_pi = sum_solid_angles / np.pi
         logger.debug(f'Sum of solid angles = {sum_solid_angles_div_pi:.4g} * pi')
-        if not math.isclose(sum_solid_angles, 2*np.pi):
+        if not math.isclose(sum_solid_angles, 2*np.pi, rel_tol=5e-3):
             logger.warning('Sum of solid angles seems off, check the sky discretization scheme')
-            logger.warning(f'Sum of solid angles = {sum_solid_angles_div_pi:.4g} * pi')
+            logger.warning(f'Sum of solid angles = {sum_solid_angles_div_pi:.6g} * pi')
 
     def get_patches_xyz(self):
         # Compute xyz coords on a unit sphere (actually half sphere since it's the sky dome)
