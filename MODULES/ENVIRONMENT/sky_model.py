@@ -112,12 +112,14 @@ class ReinhartSky:
         return reinhart_sky, reinhart_num_total
 
     def build_patches(self):
-        self.reinhart_patches = pd.DataFrame()
         self.patch_id = 0
         self.cols = ['row', 'patch_id', 'patch_id_in_row', 'd_el', 'd_az', 'el',
                      'az', 'solid_angle_sr']
+
+        # temporary list that will be appended to (dictionaries) in the loop,
+        # then converted to Dataframe after the loop
+        temp_list = []
         for row in self.reinhart_sky['row']:
-            # print(f'{row=}')
             d_az = 360 / \
                    self.reinhart_sky[self.reinhart_sky['row'] == row][
                        'num_segments'].values[
@@ -125,20 +127,21 @@ class ReinhartSky:
             el = self.alpha * (row + 1 / 2)  # [deg]
 
             for segment in range(self.reinhart_sky['num_segments'].iloc[row]):
-                # print(f'{segment=}')
                 az = d_az * (segment + 1 / 2)  # [deg]
                 solid_angle = self.compute_solid_angle_from_elev_azim(el,
-                                                                      d_az)
+                                                                      d_az)  # [sr]
 
-                df = pd.DataFrame(
-                    [[row, self.patch_id, segment, self.alpha, d_az, el, az,
-                      solid_angle]],
-                    columns=self.cols)
+                # Dictionary that will be appended to temp_list
+                dict = {'row': row, 'patch_id': self.patch_id, 'patch_id_in_row': segment,
+                        'd_el': self.alpha, 'd_az': d_az, 'el': el,
+                     'az': az, 'solid_angle_sr': solid_angle}
 
-                self.reinhart_patches = pd.concat([self.reinhart_patches, df],
-                                             ignore_index=True)
+                temp_list.append(dict)
 
                 self.patch_id += 1
+
+            # Convert the list of dictionaries to DataFrame
+            self.reinhart_patches = pd.DataFrame.from_records(temp_list)
 
     def add_top_patch(self):
         top_row = max(self.reinhart_sky['row']) + 1
