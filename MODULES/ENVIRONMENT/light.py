@@ -14,28 +14,9 @@ import matplotlib.pyplot as plt
 import os
 
 import MODULES.conversion_functions as cf
-from MODULES.ENVIRONMENT.sky_model import ReinhartSky
+from MODULES.ENVIRONMENT.sky_model import ReinhartSky, fibonacci_half_sphere
 
 logger = logging.getLogger(__name__)
-
-def fibonacci_half_sphere(samples=18):
-    """
-    Function computing a number of direction sampling a virtual upper half sphere with a center at 0,0,0
-    
-    Parameters:
-        samples (int): Number of directions
-
-    Returns:
-       Directions (np.array): Matrix (samples x 3) providing the direction
-    """
-    phi = np.pi * (3. - np.sqrt(5.))
-    i = np.linspace(0,samples-1,num=samples)
-    yp = (1 - i/float(samples-1))
-    radius = np.sqrt(1-yp**2) 
-    theta = phi * i 
-    xp = np.cos(theta) * radius
-    zp = np.sin(theta) * radius
-    return np.column_stack([xp,zp,yp])
 
 
 class Sun_positions:
