@@ -4,9 +4,9 @@ import numpy as np
 import os
 import pandas as pd
 import pyvista as pv
-from matplotlib import pyplot as plt
 import matplotlib
 matplotlib.use('TkAgg')
+from matplotlib import pyplot as plt
 
 from MODULES.conversion_functions import sph_to_cart
 from MODULES.ENVIRONMENT.sky_model import ReinhartSky
@@ -142,18 +142,25 @@ def compute_luminance(sky_type, patch_az, patch_el, sun_az, sun_el):
     v_luminance_fun = np.vectorize(luminance_fun)
     return v_luminance_fun(sky_type, patch_az, patch_el, sun_az, sun_el)
 
-def plot_luminance_map(az, el, lum, az_s=None, el_s=None, luminance_or_radiance='radiance', polar=True):
+def print_n_max_values(vect, n):
+    a = vect.copy()
+    b = np.unique(a)
+    c = np.sort(b)
+    c = c[::-1]
+    print(c[:n])
+
+def plot_luminance_map(az, el, lum, az_s=None, el_s=None, luminance_or_radiance='radiance', polar=True, colormap=None):
     lum_min = np.min(lum)
     lum_max = np.max(lum)
 
     fig = plt.figure()
     if polar:
         ax = fig.add_subplot(111, polar=True)
-        c = ax.pcolormesh(np.deg2rad(az), 90-el, lum, vmin=lum_min, vmax=lum_max)
+        c = ax.pcolormesh(np.deg2rad(az), 90-el, lum, vmin=lum_min, vmax=lum_max, cmap=colormap)
     else:
         ax = fig.gca()
 
-        c = ax.pcolormesh(az, el, lum, vmin=lum_min, vmax=lum_max)
+        c = ax.pcolormesh(az, el, lum, vmin=lum_min, vmax=lum_max, cmap=colormap)
 
         ax.set_xlabel('Azimuth [deg]')
         ax.set_ylabel('Zenith angle [deg]')
@@ -172,9 +179,10 @@ def plot_luminance_map(az, el, lum, az_s=None, el_s=None, luminance_or_radiance=
             ax.plot(az_s, el_s, 'ro', label='Sun position')
         ax.legend()
 
-    # Set N at the top, E to the right
-    ax.set_theta_zero_location('N')
-    ax.set_theta_direction(-1)
+    if polar:
+        # Set N at the top, E to the right
+        ax.set_theta_zero_location('N')
+        ax.set_theta_direction(-1)
 
     plt.show()
 
@@ -284,28 +292,57 @@ if __name__ == '__main__':
     standard_skies = pd.read_csv(os.path.join('..', 'INPUTS', 'CIE_standard_skies.csv'))
 
     # Example from the paper
-    sky_type = 2
+    sky_type = 12
 
-    # az = np.arange(0, 360, step=5)  # [°]
-    # el = np.arange(0, 90, step=5)  # [°]
-    sky = ReinhartSky(MF=1).reinhart_patches
-    az = sky['az']
-    el = sky['el']
-    az_meshgrid, el_meshgrid = np.meshgrid(az, el)
+    sky_mesh = 'arange'  # {'arange', 'linspace', 'Reinhart'}
+
+    if sky_mesh.lower() == 'reinhart':
+        sky = ReinhartSky(MF=1).reinhart_patches
+        az = sky['az'].values
+        el = sky['el'].values
+        # meshgrid_flag = False
+        meshgrid_flag = True
+        az_meshgrid, el_meshgrid = np.meshgrid(az, el)
+    else:
+        if sky_mesh.lower() == 'arange':
+            step = 5
+            az = np.arange(0, 360+step, step=step)  # [°]
+            el = np.arange(0, 90+step, step=step)  # [°]
+        elif sky_mesh.lower() == 'linspace':
+            az = np.linspace(0, 360, num=145)  # [°]
+            el = np.linspace(0, 90, num=145)  # [°]
+
+        else:
+            raise ValueError('Unrecognized sky discretization')
+
+        meshgrid_flag = True
+        az_meshgrid, el_meshgrid = np.meshgrid(az, el)
 
     el_s = 38.02  # [°]
     az_s = 147.67  # [°] 145° is south-east
     zenith_luminance = 4404  # cd/m²
 
-    rel_lum = compute_luminance(sky_type, az_meshgrid.flatten(), el_meshgrid.flatten(), az_s, el_s, zenith_luminance)
+    if meshgrid_flag:
+        rel_lum = compute_luminance(sky_type, az_meshgrid.flatten(), el_meshgrid.flatten(), az_s, el_s).reshape(az_meshgrid.shape)
+    else:
+        # rel_lum = compute_luminance(sky_type, az, el, az_s, el_s)
+        rel_lum = compute_luminance(sky_type, np.append(az, [360]), np.append(el, [90]), az_s, el_s)
+
     lum = rel_lum * zenith_luminance
 
+    print_n_max_values(rel_lum, 3)
+
     # Plot with pcolormesh
-    plot_luminance_map(az, el, lum.reshape(az_meshgrid.shape), az_s, el_s, luminance_or_radiance='luminance', polar=True)
+    plot_luminance_map(az, el, rel_lum,
+                       az_s, el_s,
+                       luminance_or_radiance='radiance',
+                       polar=True,
+                       colormap='jet')
 
     # Plot all 15 standard skies in a (5, 3) subplots figure (takes a couple of minutes)
     # plot_all_skies()
 
-    # Plot with PyVista
+if sky_mesh.lower() == 'reinhart':
+    # Plot with PyVista (only for Reinhart scheme)
     plot_3D(sky, rel_lum)
 
