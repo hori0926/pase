@@ -467,20 +467,26 @@ class CIEStandardSky:
 
 
 if __name__ == '__main__':
-    MF = 32
-    profile_flag = True
-    MFs = [1, 2]
-    for MF in MFs:
-        if profile_flag:
+
+    profile_flag = False
+
+    if profile_flag:
+        MFs = [1, 2]
+        for MF in MFs:
             profile_output = os.path.join('..', '..', 'OUTPUTS', 'profiling', f'cprofile_output_sky_model_MF{MF}.prof')
             cProfile.run(f"ReinhartSky(MF={MF})", profile_output, sort='tottime')
-        else:
-            sky = ReinhartSky(MF=MF)
-            if MF == 1:
-                text_id = True
-            else:
-                text_id = False
+    else:
+        MF = 1
 
-            if MF < 8:
-                sky.scatter_2D(text_id=text_id)
-                sky.scatter_3D(text_id=text_id)
+        sky = ReinhartSky(MF=MF)
+        if MF == 1:
+            text_id = True
+        else:
+            text_id = False
+
+        if MF < 8:
+            sky.scatter_2D(text_id=text_id)
+            sky.scatter_3D(text_id=text_id)
+
+    sky.reinhart_patches['Relative radiance distribution'] = CIEStandardSky(sky.reinhart_patches,
+                               38.02, 147.67, 15).rel_radiance_distribution
