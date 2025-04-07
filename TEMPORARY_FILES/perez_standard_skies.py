@@ -138,9 +138,9 @@ def luminance_fun(sky_type, patch_az, patch_el, sun_az, sun_el):
 
     return rel_lum
 
-def compute_luminance(sky_type, patch_az, patch_el, sun_az, sun_el, zenith_lum):
+def compute_luminance(sky_type, patch_az, patch_el, sun_az, sun_el):
     v_luminance_fun = np.vectorize(luminance_fun)
-    return v_luminance_fun(sky_type, patch_az, patch_el, sun_az, sun_el, zenith_lum)
+    return v_luminance_fun(sky_type, patch_az, patch_el, sun_az, sun_el)
 
 def plot_luminance_map(az, el, lum, az_s=None, el_s=None, luminance_or_radiance='radiance', polar=True):
     lum_min = np.min(lum)
@@ -197,7 +197,7 @@ def plot_all_skies(polar=True, luminance_or_radiance='luminance', colormap='jet'
 
     sky_types = np.arange(1, 16)
     for sky_type in sky_types:
-        lum = compute_luminance(sky_type, az_meshgrid.flatten(), el_meshgrid.flatten(), az_s, el_s, zenith_luminance)
+        lum = compute_luminance(sky_type, az_meshgrid.flatten(), el_meshgrid.flatten(), az_s, el_s)
 
         lum_min = np.min(lum)
         lum_max = np.max(lum)
