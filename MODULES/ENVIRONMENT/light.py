@@ -5,11 +5,14 @@
 #Authors : Roxane Bruhwyler (roxane.bruhwyler@uliege.be or roxane.bruhwyler@hotmail.com) and Nicolas De Cock (nicolas.decock1@gmail.com)
 #This file is part of the PASE software, and is distributed under the MIT license.
 
+from calendar import isleap
 import logging
 import numpy as np
 import pandas as pd
 import pyvista as pyV
 import pvlib.solarposition as pvlibSP
+from pvlib.atmosphere import get_relative_airmass
+from pvlib.irradiance import get_extra_radiation
 import matplotlib.pyplot as plt
 import os
 
@@ -84,7 +87,12 @@ class Sun_positions:
         return solar_vector
         
     def get_top_of_atm_radiation(self, index, n):
-        
+        """
+
+        :param index: datetime index
+        :param n: seems unused ?
+        :return: irradiance at top of atmosphere on a horizontal surface [W/m²]
+        """
         day_of_year = np.array(index.dayofyear)
         n_days_in_year = day_of_year[len(index)-1]
         solar_declination = self.get_solar_declination(day_of_year)
@@ -118,21 +126,37 @@ class Light:
     def __init__(self, WD, SP, ghi_multiplier=1):
         
         self.data = {}
+        sky_type_lut_path = os.path.join('INPUTS', 'Igawa-5_sky_types_lut.csv')
+        self.sky_type_lut = pd.read_csv(sky_type_lut_path, sep=';')
        
         for year in WD.keys():
             
             GHI = WD[year]['G(h)'].to_numpy() * ghi_multiplier
             
-            if int(year)%4 == 0:                
+            if isleap(int(year)):
                 rad_top_atm = SP.sp_leapY['Top_atm_radiation'].to_numpy()
+                apparent_sun_zenith = SP.sp_leapY['apparent_zenith'].to_numpy()
+                sun_elevation = SP.sp_leapY['elevation'].to_numpy()
             else:
                 rad_top_atm = SP.sp_nonleapY['Top_atm_radiation'].to_numpy()
-                
+                apparent_sun_zenith = SP.sp_nonleapY['apparent_zenith'].to_numpy()
+                sun_elevation = SP.sp_nonleapY['elevation'].to_numpy()
+
             kt = self.get_clearness_sky_index(rad_top_atm, GHI)    
             DHI = self.get_diffuse_horizontal_radiation(kt, GHI)
             BHI = self.get_beam_horizontal_radiation(GHI, DHI)
             Ai = self.get_anisotropy_index(rad_top_atm, BHI)
             f = self.get_modulating_factor(GHI, BHI)
+
+            # Extraterrestrial Normal Irradiance (used for the Kc and Cle below)
+            ENI = get_extra_radiation(WD[year]['DateTime'].dt.dayofyear.values)
+
+            # Meteorological indices Clear Sky Index (Kc) and Cloudless index
+            # (Cle) from Igawa (2014)
+            Kc = self.get_clear_sky_index(ENI, GHI, apparent_sun_zenith)
+            Cle = self.get_cloudless_index(DHI, GHI, sun_elevation)
+
+            cie_sky_type = self.get_sky_type(Kc, Cle)
             
             df = pd.DataFrame({'GHI': GHI.tolist(),
                                'BHI': BHI.tolist(),
@@ -140,7 +164,10 @@ class Light:
                                'rad_top_atm': rad_top_atm.tolist(),
                                'kt': kt.tolist(),
                                'Ai': Ai.tolist(),
-                               'f': f.tolist()}, index=WD[year].index)
+                               'f': f.tolist(),
+                               'Kc': Kc.tolist(),
+                               'Cle': Cle.tolist(),
+                               'CIE Sky Type': cie_sky_type}, index=WD[year].index)
             
             self.data[year] = df            
                     
@@ -195,8 +222,63 @@ class Light:
         f[GHI>0] = np.sqrt(BHI[GHI>0]/GHI[GHI>0])
         
         return f
-    
-        
+
+    def get_clear_sky_index(self, ENI, GHI, apparent_sun_zenith):
+
+        # Get relative airmass from pvlib method
+        # (takes apparent zenith angle in [deg] for Kasten and Young 1989 model)
+        m = get_relative_airmass(apparent_sun_zenith, model='kastenyoung1989')
+
+        GHI_non_zero = GHI != 0
+
+        Kc = np.empty(len(GHI))
+        Kc[:] = np.nan
+
+        Kc = np.divide(GHI, 0.84 * ENI / m * np.exp(-0.054 * m), out=Kc, where=GHI_non_zero)
+
+        return Kc
+
+    def get_cloudless_index(self, DHI, GHI, sun_elevation):
+
+        sun_elevation_rad = np.deg2rad(sun_elevation)
+        GHI_non_zero = GHI != 0
+
+        # Cloud ratio [-]
+        Ce = self.get_cloud_ratio(DHI, GHI, GHI_non_zero)
+
+        # Standard cloud ratio [-]
+        Ces = (0.08302
+               + 0.5358 * np.exp(-17.3 * sun_elevation_rad)
+               + 0.3818 * np.exp(-3.2899 * sun_elevation_rad))
+
+        Cle = np.zeros(len(GHI))
+        Cle = np.divide((1 - Ce), (1 - Ces), out=Cle, where=GHI_non_zero)
+
+        return Cle
+
+    def get_cloud_ratio(self, DHI, GHI, GHI_non_zero):
+
+        Ce = np.zeros((len(GHI),))
+
+        Ce = np.divide(DHI, GHI, out=Ce, where=GHI_non_zero)
+
+        return Ce
+
+    def get_sky_type(self, Kc_target, Cle_target):
+
+        mydf = pd.DataFrame({'Kc': Kc_target, 'Cle': Cle_target})
+        temp_list = []
+        for k, v in mydf.iterrows():
+            if np.isnan(v['Kc']):
+                temp_list.append(np.nan)
+            else:
+                i = ((self.sky_type_lut['Kc']-v['Kc']) *
+                     (self.sky_type_lut['Cle']-v['Cle'])).abs().idxmin()
+                temp_list.append(int(self.sky_type_lut['CIE Sky Type'].iloc[i]))
+
+        return temp_list
+
+
 class Sun_positions_sampled:
     
     def __init__(self, lat, long, precision_lvl, loc_name, freq_deter, TZ):
