@@ -288,6 +288,184 @@ class ReinhartSky:
         plt.show()
 
 
+class CIEStandardSky:
+    """
+    Generate a standard radiance distribution among the 15 CIE General Skies.
+    """
+
+    def __init__(self, discrete_sky,
+                 sun_az, sun_el,
+                 sky_type=5):
+
+        self.sky = discrete_sky
+
+        self.az = discrete_sky['az'].values
+        self.el = discrete_sky['el'].values
+
+        self.az_s = sun_az  # [°] Sun azimuth (145° is south-east)
+        self.el_s = sun_el  # [°]  Sun elevation
+
+        self.sky_type = sky_type
+
+        self.rel_radiance_distribution = self.compute_rel_radiance()
+
+
+    def compute_sph_angular_dist(self, Z, Z_s, az, az_s):
+        """
+
+        :param Z: Sky patch zenith angle [deg]
+        :param Z: float
+        :param Z_s: Solar zenith angle [deg]
+        :param Z_s: float
+        :param az: Sky patch azimuth angle from north [deg]
+        :param az: float
+        :param az_s: Solar azimuth angle from north [deg]
+        :param az_s: float
+        :return: chi = Spherical angular distance [rad]
+        """
+
+        # Convert all angles from degrees to radians
+        Z = np.deg2rad(Z)
+        Z_s = np.deg2rad(Z_s)
+        az = np.deg2rad(az)
+        az_s = np.deg2rad(az_s)
+
+        # Absolute difference in azimuth angles
+        Az = np.abs(az - az_s)
+
+        # Angular distance chi
+        chi = np.arccos(
+            np.cos(Z_s) * np.cos(Z) + np.sin(Z_s) * np.sin(Z) * np.cos(Az))
+
+        return chi
+
+    def gradation_fun(self, a, b, Z):
+        """
+        Gradation function. It is not used as is but vectorized in compute_gradation().
+
+        :param a: Horizon-zenith gradient (gradation parameter) [-]
+        :type a: float
+        :param b: Gradient intensity (gradation parameter) [-]
+        :type b: float
+        :param Z: Zenith angle [deg]
+        :type Z: float
+        :return: gradation function value [-]
+        """
+        if math.isclose(Z, np.pi / 2):
+            return 1
+        else:
+            return 1 + a * np.exp(b / np.cos(Z))
+
+    def compute_gradation(self, a, b, Z):
+        """
+        Vectorizes and computes the gradation function
+
+        :param a: Horizon-zenith gradient (gradation parameter) [-]
+        :type a: float
+        :param b: Gradient intensity (gradation parameter) [-]
+        :type b: float
+        :param Z: Zenith angle [deg]
+        :type Z: Nx1 array of float
+        :return: gradation function [-], same shape as Z
+        """
+
+        v_gradation = np.vectorize(self.gradation_fun)
+
+        Z = np.deg2rad(Z)
+
+        return v_gradation(a, b, Z)
+
+    def scattering_indicatrix_fun(self, c, d, e, x):
+        """
+        Compute the scattering indicatrix value.
+
+        :param c: Circumsolar intensity (scattering parameter) [-]
+        :type c: float
+        :param d: Circumsolar radius (scattering parameter) [-]
+        :type d: float
+        :param e: Backscattering effect (scattering parameter) [-]
+        :type e: float
+        :param x: angle (spherical angular distance or zenith, i.e. 0) [rad]
+        :type x: array of float or float
+        :return: Scattering indicatrix value [-], same shape as x
+        """
+        return 1 + c * (np.exp(d * x) - np.exp(d * np.pi / 2)) + e * (
+            np.cos(x)) ** 2
+
+    def get_sky_params(self, standard_sky):
+        """
+
+        :param standard_sky: Dataframe of length 1 with standard sky information
+        :return a: Horizon-zenith gradient (gradation parameter) [-]
+        :return b: Gradient intensity (gradation parameter) [-]
+        :return c: Circumsolar intensity (scattering parameter) [-]
+        :return d: Circumsolar radius (scattering parameter) [-]
+        :return e: Backscattering effect (scattering parameter) [-]
+        """
+
+        a = standard_sky['a'].values[0]
+        b = standard_sky['b'].values[0]
+        c = standard_sky['c'].values[0]
+        d = standard_sky['d'].values[0]
+        e = standard_sky['e'].values[0]
+
+        return a, b, c, d, e
+
+    def relative_radiance_fun(self, sky_type=None, az=None, el=None):
+        """
+
+        :return: relative quantity (radiance or luminance) with respect to
+                 value at the zenith
+        """
+
+        # Read the csv containing the descriptions of the 15 standard skies
+        standard_skies = pd.read_csv(os.path.join('..', '..',
+                                                  'INPUTS',
+                                                  'CIE_standard_skies.csv'))
+
+        # Extract the parameters of the desired sky type
+        if sky_type is None:
+            standard_sky = standard_skies.loc[standard_skies['Type'] == self.sky_type]
+        else:
+            standard_sky = standard_skies.loc[standard_skies['Type'] == sky_type]
+
+        # Sky model parameters
+        a, b, c, d, e = self.get_sky_params(standard_sky)
+
+        # Elevation to zenith (Sun)
+        Z_s = 90 - self.el_s  # [deg]
+
+        # Elevation to zenith (sky patch)
+        if el is None:
+            Z = 90 - self.el  # [deg]
+        else:
+            Z = 90 - el  # [deg]
+
+
+        # Spherical angular dist
+        if az is None:
+            chi = self.compute_sph_angular_dist(Z, Z_s, self.az, self.az_s)
+        else:
+            chi = self.compute_sph_angular_dist(Z, Z_s, az, self.az_s)
+
+        # Gradation
+        phi = self.compute_gradation(a, b, Z)
+        phi_zenith = self.compute_gradation(a, b, Z=0)  # TODO do not recompute each time !
+
+        # Scattering indicatrix
+        indicatrix = self.scattering_indicatrix_fun(c, d, e, chi)
+        indicatrix_zenith = self.scattering_indicatrix_fun(c, d, e, np.deg2rad(Z_s))  # TODO do not recompute each time !
+
+        # Relative luminance/radiance (called "rel_quantity" for genericity)
+        rel_quantity = phi * indicatrix / (phi_zenith * indicatrix_zenith)
+
+        return rel_quantity
+
+    def compute_rel_radiance(self, sky_type=None, az=None, el=None):
+        v_radiance_fun = np.vectorize(self.relative_radiance_fun)
+        return v_radiance_fun(sky_type, az, el)
+
+
 if __name__ == '__main__':
     MF = 32
     profile_flag = True
