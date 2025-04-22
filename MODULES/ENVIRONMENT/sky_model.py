@@ -11,6 +11,7 @@ import math
 import numpy as np
 import os
 import pandas as pd
+from pathlib import Path
 from matplotlib import pyplot as plt
 import matplotlib
 matplotlib.use('TkAgg')
@@ -419,7 +420,9 @@ class CIEStandardSky:
         """
 
         # Read the csv containing the descriptions of the 15 standard skies
-        standard_skies = pd.read_csv(os.path.join('..', '..',
+
+        pase_dir_path = Path(__file__).parents[2]
+        standard_skies = pd.read_csv(os.path.join(pase_dir_path,
                                                   'INPUTS',
                                                   'CIE_standard_skies.csv'))
 
