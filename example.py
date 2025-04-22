@@ -17,6 +17,7 @@ from MODULES.PHOTOVOLTAICS.configuration import PV_Configuration_3D
 from MODULES.ENVIRONMENT.light import Sun_positions_sampled, Sun_positions, Light
 from MODULES.ENVIRONMENT.light import show_light_map2, Ray_casting_scene
 from MODULES.ENVIRONMENT.mesh import Mesh
+from MODULES.ENVIRONMENT.sky_model import ReinhartSky
 from MODULES.PHOTOVOLTAICS.production import PV_Production
 from MODULES.CROPS.run_crop_simulations import run_crop_simu
 
@@ -62,7 +63,7 @@ Sun_positions_complete = Sun_positions(Loc_1['Latitude'],
 # Instantiation of the 3D PV central
 PV_1_3Dconfig = PV_Configuration_3D(PV_params_dict,
                                     Sun_positions_samp.solar_vector,
-                                    visualization=True)  # !!!! Problem with rotation angle that are negative
+                                    visualization=False)  # !!!! Problem with rotation angle that are negative
 
 # Initiation of the object containing points of interest to compute light
 M = Mesh()
@@ -76,15 +77,18 @@ M.add_plane_ground_regular_meshes(Loc_1['Xmin_InterestZone'],
                                   Loc_1['dY_InterestZone'],
                                   flag="crop")
 
+# Discrete sky model
+discrete_sky = ReinhartSky(MF=Loc_1['MF']).reinhart_patches
+
 # Computation of sun and light data
 Light_instance = Light(WD.nyears_data, Sun_positions_complete)
 
 # Iniation and run of light ray casting model (direct and diffuse) with points of interest and scene
-L = Ray_casting_scene(mesh=M, geometry=PV_1_3Dconfig.PV_central_PD)
-L.get_light_maps(Sun_positions_samp.solar_vector,
-                 scheme=Loc_1['SkyDiscretizationScheme'],
-                 MF=Loc_1['MF'],
-                 n_small_suns=Loc_1['FibonacciSamples'])
+L = Ray_casting_scene(mesh=M,
+                      geometry=PV_1_3Dconfig.PV_central_PD,
+                      discrete_sky=discrete_sky)
+
+L.get_light_maps(Sun_positions_samp.solar_vector)
 
 # Integration of irradiation along days
 L.get_daily_irradiation_map(Sun_positions_samp.SP,
