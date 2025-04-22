@@ -169,7 +169,7 @@ class Light:
                                'Cle': Cle.tolist(),
                                'CIE Sky Type': cie_sky_type}, index=WD[year].index)
             
-            self.data[year] = df            
+            self.data[year] = df
                     
     def get_clearness_sky_index(self, rad_top_atm, GHI):
             
@@ -437,6 +437,7 @@ class Ray_casting_scene:
     def __init__(self,mesh,geometry):
         self.mesh = mesh
         self.sourcepoints = self.mesh.get_sourcepoints()
+
         self.geometry = geometry
         self.n_sourcepoints = self.sourcepoints.shape[0]
         self.sources_flag_dict = mesh.get_sources_flag_dict()
@@ -704,9 +705,9 @@ class Ray_casting_scene:
         dfShade = SP_sampled.tz_localize(None).reset_index()
         dfShade['doy'] = dfShade['index'].dt.dayofyear
         dfShade['RefDate'] = pd.to_datetime(dfShade['index'].dt.date)
- #       dfShade['hour'] = dfShade['index'].dt.hour
+        # dfShade['hour'] = dfShade['index'].dt.hour
         dfShade['second'] = pd.to_timedelta(dfShade['index'].dt.time.astype(str)).dt.total_seconds()
- #       dfShade['RefHour'] = dfShade['hour'] 
+        # dfShade['RefHour'] = dfShade['hour']
         dfShade['RefSecond'] = dfShade['second'] 
 
         for year in light_data: 
