@@ -221,9 +221,9 @@ class ReinhartSky:
 
     def compute_surface_areas(self):
         # Compute surf area of each patch
-        self.reinhart_patches['surf area'] = self.reinhart_patches['solid_angle_sr'] / (
+        self.reinhart_patches['Normalized surf area'] = self.reinhart_patches['solid_angle_sr'] / (
                 2 * np.pi)
-        sum_surf_areas = self.reinhart_patches['surf area'].sum()
+        sum_surf_areas = self.reinhart_patches['Normalized surf area'].sum()
 
         logger.debug(f'Sum of surface areas = {sum_surf_areas:.4g}')
 
@@ -312,7 +312,7 @@ class CIEStandardSky:
         self.az_s = sun_az  # [°] Sun azimuth (145° is south-east)
         self.el_s = sun_el  # [°]  Sun elevation
 
-        self.sky_type = sky_type
+        self.sky_type = int(sky_type)
 
         self.rel_radiance_distribution = self.compute_rel_radiance()
 
