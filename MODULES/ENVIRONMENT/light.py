@@ -435,7 +435,7 @@ class Ray_casting_scene:
     The class is initiate with a mesh containing the source points and a geometry
     '''
     #The class light shade scene init with a geometry (pyvista.polydata) and a mesh instance
-    def __init__(self, mesh, geometry, discrete_sky, sun_pos_prec_lvl):
+    def __init__(self, mesh, geometry, discrete_sky):
         self.mesh = mesh
         self.sourcepoints = self.mesh.get_sourcepoints()
 
@@ -444,8 +444,7 @@ class Ray_casting_scene:
         self.sources_flag_dict = mesh.get_sources_flag_dict()
 
         self.discrete_sky = discrete_sky
-        self.sun_pos_prec_lvl = sun_pos_prec_lvl
-        
+
     def get_light_maps(self, sun_P):
     
         if type(self.geometry) == list:  # sun tracking
