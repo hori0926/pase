@@ -62,6 +62,9 @@ class ReinhartSky:
         # Compute x, y, z coordinates of unit vectors pointing towards the sky patches
         self.get_patches_xyz()
 
+        # Compute cos(zenith angle), used in irradiance computations
+        self.compute_cos_zenith()
+
     def get_original_tregenza(self):
         original_tregenza_segments = pd.DataFrame()
 
@@ -240,6 +243,9 @@ class ReinhartSky:
         self.reinhart_patches['z'] = sph_to_cart(units='deg',
                                                  azimut=self.reinhart_patches['az'],
                                                  elev=self.reinhart_patches['el'])
+
+    def compute_cos_zenith(self):
+        self.reinhart_patches['cos(z)'] = np.cos(np.deg2rad(90-self.reinhart_patches['el']))
 
     def test_MFs(self):
         MFs = np.arange(1, 33)
