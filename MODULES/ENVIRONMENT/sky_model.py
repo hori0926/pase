@@ -498,4 +498,12 @@ if __name__ == '__main__':
             sky.scatter_3D(text_id=text_id)
 
     sky.reinhart_patches['Relative radiance distribution'] = CIEStandardSky(sky.reinhart_patches,
-                               38.02, 147.67, 15).rel_radiance_distribution
+                               sun_az=147.67, sun_el=38.02, sky_type=15).rel_radiance_distribution
+
+    DHI = 100  # [W/m²] arbitrary value for example's sake
+    integral_rel_sky_radiance = (sky.reinhart_patches['Relative radiance distribution']
+                                 * sky.reinhart_patches['solid_angle_sr']).sum()
+    zenith_radiance = DHI/integral_rel_sky_radiance
+    sky.reinhart_patches['Absolute radiance distribution'] = (sky.reinhart_patches['Relative radiance distribution']
+                                                              * zenith_radiance)
+
