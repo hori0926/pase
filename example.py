@@ -104,8 +104,11 @@ show_light_map2(L.sourcepoints[:,:-1],
                 PV_1_3Dconfig.PV_central_PD,
                 "Direct map [-]")
 
+# Display the Sky visibility map (= fraction of sky patches viewed by each control point)
+# It is purely derived from the geometry of the central
+# (i.e. computed once, or for each tracking position if tracking is activated)
 show_light_map2(L.sourcepoints[:,:-1], 
-                np.array(L.diff_map,dtype=np.float32), 
+                np.array(L.diff_map.sum(axis=1)/len(discrete_sky),dtype=np.float32),
                 PV_1_3Dconfig.PV_central_PD,
                 "Sky visibility map [-]")
 
