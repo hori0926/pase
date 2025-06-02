@@ -1,13 +1,19 @@
+# pycache files
 *__pycache__*
 
+# PASE logging
 *.log
 
+# Output files
 *.png
+*.csv
+*.svg
 
 # PyCharm project folder
 .idea/
 
-*.csv
+# Temporary files directory
+TEMPORARY_FILES/
 
 # STICS related files
 *.sti
