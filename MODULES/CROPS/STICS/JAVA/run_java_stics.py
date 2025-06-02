@@ -53,8 +53,8 @@ def run_independant_usms(config, WD, daily_irr, scenario_P):
                     subprocess.call(["java", "-jar","JavaSticsCmd.exe",
                                      "--run", "param_files", WD_file])
                 else : 
-                    subprocess.call(["java", "-jar","JavaSticsCmd.exe",
-                                     "--run", "param_files", WD_file], shell=True)
+                    subprocess.call(["JavaSticsCmd.exe", "--run", "param_files",
+                                     WD_file], shell=True)
                 
                 
                 daily_results_stics = pd.read_csv('param_files/mod_s'+WD_file+'.sti', sep=';', decimal='.')
@@ -95,7 +95,6 @@ def run_independant_usms(config, WD, daily_irr, scenario_P):
                 
             Crop_plot.fill_dict_variables_for_each_year(year)
     
-    Soil_plot = object()
     
-    return Soil_plot, Crop_plot
+    return Crop_plot
         

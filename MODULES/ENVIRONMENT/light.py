@@ -17,6 +17,7 @@ import matplotlib.pyplot as plt
 import os
 
 import MODULES.conversion_functions as cf
+from MODULES.DATA_MANAGEMENT.visualization_in_3D import open_pyvista_3D_visualization
 from MODULES.ENVIRONMENT.sky_model import ReinhartSky, fibonacci_half_sphere
 from MODULES.ENVIRONMENT.sky_model import CIEStandardSky
 
@@ -129,7 +130,7 @@ class Light:
         self.data = {}
         sky_type_lut_path = os.path.join('INPUTS', 'Igawa-5_sky_types_lut.csv')
         self.sky_type_lut = pd.read_csv(sky_type_lut_path, sep=';')
-       
+
         for year in WD.keys():
             
             GHI = WD[year]['G(h)'].to_numpy() * ghi_multiplier
@@ -158,7 +159,7 @@ class Light:
             Cle = self.get_cloudless_index(DHI, GHI, sun_elevation)
 
             cie_sky_type = self.get_sky_type(Kc, Cle)
-            
+
             df = pd.DataFrame({'GHI': GHI.tolist(),
                                'BHI': BHI.tolist(),
                                'DHI': DHI.tolist(),
@@ -168,7 +169,8 @@ class Light:
                                'f': f.tolist(),
                                'Kc': Kc.tolist(),
                                'Cle': Cle.tolist(),
-                               'CIE Sky Type': cie_sky_type}, index=WD[year].index)
+                               'CIE Sky Type': cie_sky_type},
+                              index=WD[year].index)
             
             self.data[year] = df
                     
@@ -445,8 +447,8 @@ class Ray_casting_scene:
 
         self.discrete_sky = discrete_sky
 
-    def get_light_maps(self, sun_P):
-    
+    def get_light_maps(self, sun_P, visualization=False, Sun_P_map_to_visualize=None):
+
         if type(self.geometry) == list:  # sun tracking
             sv = np.zeros((1,3))
             self.dir_map = np.zeros((len(self.sourcepoints),len(sun_P[:,0])))
@@ -463,6 +465,14 @@ class Ray_casting_scene:
         else:  # no sun tracking
             self.diff_map = self.diffuse_map(self.geometry)
             self.dir_map = self.direct_map(sun_P, self.geometry)
+
+
+        if visualization == True:
+            self.visualize_direct_light_map(Sun_P_map_to_visualize)
+            self.visualize_diffuse_light_map(Sun_P_map_to_visualize)
+        else:
+            pass
+
 
     def self_intercept(self,SourcePoints,intercept_points,id_rays_stopped,tol = 0.01):
         """
@@ -656,7 +666,9 @@ class Ray_casting_scene:
     
        
     
-    def get_daily_irradiation_map(self, SP_sampled, light_data):
+    def get_daily_irradiation_map(self, SP_sampled, light_data,
+                                  visualization=False,
+                                  year=None, julian_day=None):
         """
         Public method, compute the daily diffuse direct and total irradiation for each location of the input mesh.
         The results are written as an attribute of the class instance
@@ -664,6 +676,9 @@ class Ray_casting_scene:
         Parameters:
             SP_sampled (df): dataframe with sun positions
             light_data (df): dataframe with meterological data
+            visualization (bool): boolean True/False to activate/desactivate the automatic visualization of results
+            year (int): year on which visualizing the results of daily irradiation
+            julian_day (int): julian day on which visualizing the daily irradiation map
 
         Returns:
            None
@@ -697,7 +712,7 @@ class Ray_casting_scene:
             elif (freq_deter == 52560 or freq_deter == 52704):
                 n = 6
                 
-  
+
             dfWeather = light_data[year].tz_localize(None).reset_index()
             dfWeather['doy'] = dfWeather['index'].dt.dayofyear
             dfWeather['second'] = pd.to_timedelta(dfWeather['index'].dt.time.astype(str)).dt.total_seconds()
@@ -733,8 +748,13 @@ class Ray_casting_scene:
             #Conversion des dictionnaires en matrice numpy et ajout dans l attribut ad-hoc
             self.daily_irr_spat[year] = (pd.DataFrame.from_dict(irradianceMap_diffus).to_numpy()
                                          + pd.DataFrame.from_dict(irradianceMap_direct).to_numpy())
-            self.daily_dir_irr_spat[year] = pd.DataFrame.from_dict(irradianceMap_direct).to_numpy()
+            self.daily_dir_irr_spat[year] = pd.DataFrame.from_dict(irradianceMap_direct).to_numpy()    
             self.daily_diff_irr_spat[year] = pd.DataFrame.from_dict(irradianceMap_diffus).to_numpy()     
+
+        if visualization == True:
+            self.visualize_daily_irrad_map(year, julian_day)
+        else:
+            pass
 
     def compute_daily_diff_irradiation(self, df):
         # loop over each timestep in the day's dataframes
@@ -761,73 +781,89 @@ class Ray_casting_scene:
 
             return diff_irradiance_map
 
-def show_light_map(light_matrix, msh_grid, PV_central, lim_min, lim_max, lgd_title):
-    
-    grid = pyV.StructuredGrid(msh_grid.X, msh_grid.Y, np.ones((len(msh_grid.X[:,0]),len(msh_grid.X[0,:])))*0.05)
 
-    test1 = light_matrix.ravel()
-    
-    labels = dict(zlabel='Z (ZENITH)', xlabel='X (EAST)', ylabel='Y (NORTH)')
-    
-    plotter = pyV.Plotter()
+    def visualize_direct_light_map(self, Sun_P_map_to_visualize):
+        """
+        Open the visualization of the direct light map for a specific
+        sun position corresponding to the sun positions sampled vector
 
-    plotter.add_mesh(PV_central, color='black')
-    ground = np.array([[-100, 100, 0],
-                       [100, 100, 0],
-                       [-100, -100, 0],
-                       [100, -100, 0]])
+        Parameters
+        ----------
+        Sun_P_map_to_visualize : integer
+            id of the sun position in the sun positions sampled vector
 
-    ground_m = np.hstack([[3, 0, 1, 2],    
-                          [3, 1, 2, 3],])
+        Returns
+        -------
+        None.
 
-    grnd = pyV.PolyData(ground, ground_m)
+        """
 
-    plotter.add_mesh(grnd, color='green')
-    #plotter.show_axes()
-    plotter.add_axes(**labels)
+        if type(self.geometry) == list:
+            geo = self.geometry[Sun_P_map_to_visualize]
+        else:
+            geo = self.geometry
 
-    plotter.add_mesh(
-        grid,
-        scalars=test1,
-        lighting=False,
-        show_edges=False,
-        scalar_bar_args={"title": lgd_title},
-        clim=[lim_min, lim_max])
-    
-    plotter.camera.position = (30, 60, 40)
-    plotter.camera.focal_point = (0,10,0)
+        open_pyvista_3D_visualization(self.sourcepoints[:,:-1],
+                                      self.dir_map[:,Sun_P_map_to_visualize],
+                                      geo,
+                                      "Direct map [-]")
 
-    plotter.show()
-    
-    
-def show_light_map2(source_points, light_at_source_points, scene, lgd_title):
-    
-    labels = dict(zlabel='Z (ZENITH)', xlabel='X (EAST)', ylabel='Y (NORTH)')
-    
-    plotter = pyV.Plotter()
 
-    plotter.add_mesh(scene, color='black')
-    ground = np.array([[-100, 100, 0],
-                       [100, 100, 0],
-                       [-100, -100, 0],
-                       [100, -100, 0]])
+    def visualize_diffuse_light_map(self, Sun_P_map_to_visualize=None):
+        """
+        Open the visualization of the diffuse light map for a specific
+        tilt of the PV modules if there is a rotation axis
+        (corresponding to a sun position from the sun positions sampled vector)
 
-    ground_m = np.hstack([[3, 0, 1, 2],    
-                          [3, 1, 2, 3],])
+        Parameters
+        ----------
+        Sun_P_map_to_visualize : integer
+            id of the sun position in the sun positions sampled vector
 
-    grnd = pyV.PolyData(ground, ground_m)
-    
-    plotter.add_mesh(grnd, color='green')
-    
-    plotter.add_axes(**labels)
-    
-    plotter.add_mesh(source_points,
-                     scalars=light_at_source_points,
-                     point_size=10,
-                     lighting=False,
-                     show_edges=False,
-                     scalar_bar_args={"title": lgd_title},
-                     clim=[light_at_source_points.min(), 
-                           light_at_source_points.max()])
-    
-    plotter.show()
+        Returns
+        -------
+        None.
+
+        """
+
+        if type(self.geometry) == list:
+            geo = self.geometry[Sun_P_map_to_visualize]
+            diff_map = self.diff_map[:,Sun_P_map_to_visualize]
+        else:
+            geo = self.geometry
+            diff_map = self.diff_map
+
+        open_pyvista_3D_visualization(self.sourcepoints[:,:-1],
+                                      np.array(diff_map, dtype=np.float32),
+                                      geo,
+                                      "Sky visibility map [-]")
+
+
+    def visualize_daily_irrad_map(self, year, julian_day):
+        """
+        Open the visualization of the daily irradiation map
+        for a specific year and julian day
+
+        Parameters
+        ----------
+        year : integer
+            year on which to visualize daily irradiation
+        julian_day : integer
+            julian day on which to visualize daily irradiation
+
+        Returns
+        -------
+        None.
+
+        """
+
+        if type(self.geometry) == list:
+            geo = self.geometry[0]
+        else:
+            geo = self.geometry
+
+        open_pyvista_3D_visualization(self.sourcepoints[:,:-1],
+                                      self.daily_irr_spat[str(year)][:,julian_day],
+                                      geo,
+                                      "Total irradiation reaching the ground on the julian day "+str(julian_day)+" of "+ str(year) +" [MJ/m²]")
+
