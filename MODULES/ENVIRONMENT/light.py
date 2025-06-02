@@ -803,11 +803,10 @@ class Ray_casting_scene:
         else:
             geo = self.geometry
 
-        open_pyvista_3D_visualization(self.sourcepoints[:,:-1],
-                                      self.dir_map[:,Sun_P_map_to_visualize],
+        open_pyvista_3D_visualization(self.sourcepoints[:, :-1],
+                                      self.dir_map[:, Sun_P_map_to_visualize],
                                       geo,
                                       "Direct map [-]")
-
 
     def visualize_diffuse_light_map(self, Sun_P_map_to_visualize=None):
         """
@@ -828,16 +827,15 @@ class Ray_casting_scene:
 
         if type(self.geometry) == list:
             geo = self.geometry[Sun_P_map_to_visualize]
-            diff_map = self.diff_map[:,Sun_P_map_to_visualize]
+            diff_map = self.diff_map[:, Sun_P_map_to_visualize]
         else:
             geo = self.geometry
             diff_map = self.diff_map
 
-        open_pyvista_3D_visualization(self.sourcepoints[:,:-1],
+        open_pyvista_3D_visualization(self.sourcepoints[:, :-1],
                                       np.array(diff_map, dtype=np.float32),
                                       geo,
                                       "Sky visibility map [-]")
-
 
     def visualize_daily_irrad_map(self, year, julian_day):
         """
@@ -862,8 +860,11 @@ class Ray_casting_scene:
         else:
             geo = self.geometry
 
-        open_pyvista_3D_visualization(self.sourcepoints[:,:-1],
-                                      self.daily_irr_spat[str(year)][:,julian_day],
+        open_pyvista_3D_visualization(self.sourcepoints[:, :-1],
+                                      self.daily_irr_spat[str(year)][:,
+                                      julian_day],
                                       geo,
-                                      "Total irradiation reaching the ground on the julian day "+str(julian_day)+" of "+ str(year) +" [MJ/m²]")
+                                      "Total irradiation reaching the ground on the julian day " + str(
+                                          julian_day) + " of " + str(
+                                          year) + " [MJ/m²]")
 
