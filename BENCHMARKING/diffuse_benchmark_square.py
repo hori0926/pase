@@ -79,37 +79,37 @@ results_cols = ['point ID']
 for MF in MFs:
     results_cols.append(f'MF: {MF}')
 
-    diffuse_map = L.diffuse_map(L.geometry,
-                                scheme='Reinhart',
-                                MF=MF,
-                                n_small_suns=0)
+    diffuse_map = L.get_diffuse_mask(L.geometry,
+                                     scheme='Reinhart',
+                                     MF=MF,
+                                     n_small_suns=0)
 
-    L.diff_map = diffuse_map
+    L.diffuse_mask = diffuse_map
 
     if PLOT:
         L.visualize_diffuse_light_map()
 
     print(f'{MF=}')
-    print(L.diff_map[0:3])
-    print(L.diff_map[3:6])
-    print(L.diff_map[6:9])
+    print(L.diffuse_mask[0:3])
+    print(L.diffuse_mask[3:6])
+    print(L.diffuse_mask[6:9])
 
     # Analyze corners
 
     corners_ids = [0, 2, 6, 8]
     print(10 * '-')
     print("Corners' values:")
-    print(L.diff_map[corners_ids])
-    print('coef of var =', L.diff_map[corners_ids].std()/L.diff_map[corners_ids].mean())
-    cov_corners = L.diff_map[corners_ids].std()/L.diff_map[corners_ids].mean()
+    print(L.diffuse_mask[corners_ids])
+    print('coef of var =', L.diffuse_mask[corners_ids].std() / L.diffuse_mask[corners_ids].mean())
+    cov_corners = L.diffuse_mask[corners_ids].std() / L.diffuse_mask[corners_ids].mean()
 
     # Analyze midpoints
     midpoints_ids = [1, 3, 5, 7]
     print(10 * '-')
     print("Midpoints' values:")
-    print(L.diff_map[midpoints_ids])
-    print('coef of var =', L.diff_map[midpoints_ids].std()/L.diff_map[midpoints_ids].mean())
-    cov_midpoints = L.diff_map[midpoints_ids].std()/L.diff_map[midpoints_ids].mean()
+    print(L.diffuse_mask[midpoints_ids])
+    print('coef of var =', L.diffuse_mask[midpoints_ids].std() / L.diffuse_mask[midpoints_ids].mean())
+    cov_midpoints = L.diffuse_mask[midpoints_ids].std() / L.diffuse_mask[midpoints_ids].mean()
 
 
     print(20*'=')
@@ -125,7 +125,7 @@ for MF in MFs:
         result = 'FAILED'
         print('Test failed.')
         # results.append({f'{MF=}': 'FAIL', 'cov corners': cov_corners, 'cov midpoints': cov_midpoints})
-    results.append([L.diff_map[0], L.diff_map[1], L.diff_map[2], L.diff_map[3], L.diff_map[4], L.diff_map[5], L.diff_map[6], L.diff_map[7], L.diff_map[8], cov_corners, cov_midpoints, result])
+    results.append([L.diffuse_mask[0], L.diffuse_mask[1], L.diffuse_mask[2], L.diffuse_mask[3], L.diffuse_mask[4], L.diffuse_mask[5], L.diffuse_mask[6], L.diffuse_mask[7], L.diffuse_mask[8], cov_corners, cov_midpoints, result])
     print('')
 
 print('Computation is over')
@@ -155,7 +155,7 @@ if DEBUG:
 
     plotter.add_axes(**labels)
 
-    spatialized_variable = np.array(L.diff_map, dtype=np.float32)
+    spatialized_variable = np.array(L.diffuse_mask, dtype=np.float32)
     lgd_title = 'Diffuse map'
     plotter.add_mesh(L.sourcepoints[:,:-1],
                      scalars=spatialized_variable,

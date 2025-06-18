@@ -451,20 +451,20 @@ class Ray_casting_scene:
 
         if type(self.geometry) == list:  # sun tracking
             sv = np.zeros((1,3))
-            self.dir_map = np.zeros((len(self.sourcepoints),len(sun_P[:,0])))
-            self.diff_map = np.zeros((len(self.sourcepoints),len(sun_P[:,0])))
+            self.dir_mask = np.zeros((len(self.sourcepoints), len(sun_P[:, 0])))
+            self.diffuse_mask = np.zeros((len(self.sourcepoints), len(sun_P[:, 0])))
             
             for time in range(len(sun_P[:,0])):
                 print(time)
                 geometry = self.geometry[time]
-                difff_map = self.diffuse_map(geometry)
+                difff_map = self.get_diffuse_mask(geometry)
                 sv[0,:] = sun_P[time,:]
-                dirrr_map = self.direct_map(sv, geometry)
-                self.dir_map[:,time] = dirrr_map 
-                self.diff_map[:,time] = difff_map
+                dirrr_map = self.get_direct_mask(sv, geometry)
+                self.dir_mask[:, time] = dirrr_map
+                self.diffuse_mask[:, time] = difff_map
         else:  # no sun tracking
-            self.diff_map = self.diffuse_map(self.geometry)
-            self.dir_map = self.direct_map(sun_P, self.geometry)
+            self.diffuse_mask = self.get_diffuse_mask(self.geometry)
+            self.dir_mask = self.get_direct_mask(sun_P, self.geometry)
 
 
         if visualization == True:
@@ -494,7 +494,7 @@ class Ray_casting_scene:
         return np.unique(id_rays_stopped[delta>tol])
         
  
-    def diffuse_map(self, geometry):
+    def get_diffuse_mask(self, geometry):
         """
         Public method, compute the diffuse light at the point sources defined
         in the input mesh (see this class' constructor) under a
@@ -555,6 +555,8 @@ class Ray_casting_scene:
         # (i.e. rays that were intercepted)
 
         diffuse_mask = np.ones(_cos_zenith_angle_all.size, bool)
+
+        diffuse_mask = np.ones(self.n_sourcepoints*n_sky_elements, bool)
         diffuse_mask[id_rays_stopped_filtred] = 0
 
         diffuse_mask = diffuse_mask.reshape(self.n_sourcepoints, n_sky_elements)
@@ -574,7 +576,7 @@ class Ray_casting_scene:
         """
 
         Index = self.mesh.get_source_points_index(Flags)
-        return self.dir_map[Index,:]
+        return self.dir_mask[Index, :]
     
     def get_diffuse_map_by_flag(self,Flags):
         """
@@ -590,7 +592,7 @@ class Ray_casting_scene:
         """
         
         Index = self.mesh.get_source_points_index(Flags)
-        return self.diff_map[Index]
+        return self.diffuse_mask[Index]
     
     
     def get_irradiation_map_by_flag(self,Flags):
@@ -609,7 +611,7 @@ class Ray_casting_scene:
         Index = self.mesh.get_source_points_index(Flags)
         return {y:self.daily_irr_spat[y][:,Index] for y in self.daily_irr_spat}
     
-    def direct_map(self, sun_P, geometry):
+    def get_direct_mask(self, sun_P, geometry):
         """
         Public method, compute the direct light at the point sources defined in the input mesh for
          the positions provide in the sun_P input.
@@ -738,12 +740,13 @@ class Ray_casting_scene:
                 df_subShade_merged = pd.merge_asof(df_subShade,sublight_df[['second','BHI','GHI','DHI','doy', 'CIE Sky Type']].set_index('second'),on=['second'],direction='nearest',suffixes=('_x','_y')).sort_values('second')
 
                 #Calcul de l'irradiation directe et diffuse dans ce jour et injection de la donnee dans le dictionnaire lie
-                irradianceMap_direct[day] = np.sum(self.dir_map[:,list(df_subShade.index)] * df_subShade_merged['BHI'].to_numpy(),axis=1)*10**-6*60*60/n
+                irradianceMap_direct[day] = np.sum(self.dir_mask[:, list(df_subShade.index)] * df_subShade_merged['BHI'].to_numpy(), axis=1) * 10 ** -6 * 60 * 60 / n
                 if type(self.geometry) != list:  # no sun tracking
-                    irradianceMap_diffus[day] = self.compute_daily_diff_irradiation(df_subShade_merged.dropna())
+                    irradianceMap_diffus[day] = self.compute_daily_diff_irradiation(df_subShade_merged.dropna(), n)
                 else:  # sun tracking -> in this case, the mask changes at each time step
                     print(f'{day=}')
-                    irradianceMap_diffus[day] = np.sum(df_subShade_merged['DHI'].to_numpy()*self.diff_map[:,list(df_subShade.index)], axis=1)*10**-6*60*60/n
+                    irradianceMap_diffus[day] = np.sum(df_subShade_merged['DHI'].to_numpy()
+                                                       * self.diffuse_mask[:, list(df_subShade.index)], axis=1) * 10 ** -6 * 60 * 60 / n
 
             #Conversion des dictionnaires en matrice numpy et ajout dans l attribut ad-hoc
             self.daily_irr_spat[year] = (pd.DataFrame.from_dict(irradianceMap_diffus).to_numpy()
@@ -773,9 +776,9 @@ class Ray_casting_scene:
             # multiply by the mask
             if type(self.geometry) == list:  # sun tracking
                 raise NotImplementedError('Sun tracking is temporarily broken')
-                # shaded_radiance_contrib = rel_radiance_contrib * self.diff_map[:,time]
+                # shaded_radiance_contrib = rel_radiance_contrib * self.diffuse_mask[:,time]
             else:
-                shaded_radiance_contrib = rel_radiance_contrib.values * self.diff_map
+                shaded_radiance_contrib = rel_radiance_contrib.values * self.diffuse_mask
 
             diff_irradiance_map = (shaded_radiance_contrib * df['DHI'].iloc[i]).sum(axis=1)
 
@@ -804,7 +807,7 @@ class Ray_casting_scene:
             geo = self.geometry
 
         open_pyvista_3D_visualization(self.sourcepoints[:, :-1],
-                                      self.dir_map[:, Sun_P_map_to_visualize],
+                                      self.dir_mask[:, Sun_P_map_to_visualize],
                                       geo,
                                       "Direct map [-]")
 
@@ -827,13 +830,13 @@ class Ray_casting_scene:
 
         if type(self.geometry) == list:
             geo = self.geometry[Sun_P_map_to_visualize]
-            diff_map = self.diff_map[:, Sun_P_map_to_visualize]
+            diffuse_mask = self.diffuse_mask[:, Sun_P_map_to_visualize]
         else:
             geo = self.geometry
-            diff_map = self.diff_map
+            diffuse_mask = self.diffuse_mask
 
         open_pyvista_3D_visualization(self.sourcepoints[:, :-1],
-                                      np.array(diff_map, dtype=np.float32),
+                                      np.array(diffuse_mask, dtype=np.float32),
                                       geo,
                                       "Sky visibility map [-]")
 

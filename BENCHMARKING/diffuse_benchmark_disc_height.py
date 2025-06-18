@@ -127,24 +127,24 @@ for MF in MFs:
         # Iniation and run of light ray casting model (direct and diffuse) with points of interest and scene
         L = Ray_casting_scene(mesh=M, geometry=disc)
 
-        diffuse_map = L.diffuse_map(L.geometry,
-                                    scheme='Reinhart',
-                                    MF=MF,
-                                    n_small_suns=0)
+        diffuse_map = L.get_diffuse_mask(L.geometry,
+                                         scheme='Reinhart',
+                                         MF=MF,
+                                         n_small_suns=0)
 
-        L.diff_map = diffuse_map
+        L.diffuse_mask = diffuse_map
 
         if PLOT_3D:
             L.visualize_diffuse_light_map()
 
         logging.info(f'{MF=}, height = {disc_height} m')
-        logging.debug(L.diff_map[0:3])
-        logging.debug(L.diff_map[3:6])
-        logging.debug(L.diff_map[6:9])
+        logging.debug(L.diffuse_mask[0:3])
+        logging.debug(L.diffuse_mask[3:6])
+        logging.debug(L.diffuse_mask[6:9])
 
         # Check value at center
         center_id = 4
-        center_computed_value = L.diff_map[center_id]
+        center_computed_value = L.diffuse_mask[center_id]
         logging.debug(f'Center point computed value = {center_computed_value}')
         logging.debug(f'Center point expected value = {analytical_f}')
         rel_error_center_value = (1 - center_computed_value/analytical_f) * 100  # [%]
@@ -157,16 +157,16 @@ for MF in MFs:
         corners_ids = [0, 2, 6, 8]
         logging.debug(10 * '-')
         logging.debug("Corners' values:")
-        logging.debug(L.diff_map[corners_ids])
-        cov_corners = L.diff_map[corners_ids].std()/L.diff_map[corners_ids].mean()
+        logging.debug(L.diffuse_mask[corners_ids])
+        cov_corners = L.diffuse_mask[corners_ids].std() / L.diffuse_mask[corners_ids].mean()
         logging.debug(f'coef of var = {cov_corners}')
 
         # Analyze midpoints
         midpoints_ids = [1, 3, 5, 7]
         logging.debug(10 * '-')
         logging.debug("Midpoints' values:")
-        logging.debug(L.diff_map[midpoints_ids])
-        cov_midpoints = L.diff_map[midpoints_ids].std()/L.diff_map[midpoints_ids].mean()
+        logging.debug(L.diffuse_mask[midpoints_ids])
+        cov_midpoints = L.diffuse_mask[midpoints_ids].std() / L.diffuse_mask[midpoints_ids].mean()
         logging.debug(f'coef of var = {cov_midpoints}')
 
         logging.debug(20*'=')
@@ -219,7 +219,7 @@ if DEBUG:
 
     plotter.add_axes(**labels)
 
-    spatialized_variable = np.array(L.diff_map, dtype=np.float32)
+    spatialized_variable = np.array(L.diffuse_mask, dtype=np.float32)
     lgd_title = 'Diffuse map'
     plotter.add_mesh(L.sourcepoints[:,:-1],
                      scalars=spatialized_variable,
