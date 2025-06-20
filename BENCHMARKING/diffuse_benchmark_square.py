@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import pyvista as pyV
 
+from MODULES.ENVIRONMENT.sky_model import ReinhartSky
 from MODULES.user_support_tools import PASE_Logger
 from MODULES.DATA_MANAGEMENT.benchmarking import export_benchmark, sign_commit_hash
 from MODULES.DATA_MANAGEMENT.yaml_inputs_provider import YAML_Inputs_provider, Inputs_aggregator
@@ -68,8 +69,6 @@ y_sensors = np.arange(start, stop+step, step=step)
 for y, x in product(y_sensors, x_sensors):
     M.add_sensor(x, y,0)
 
-# Iniation and run of light ray casting model (direct and diffuse) with points of interest and scene
-L = Ray_casting_scene(mesh=M, geometry=PV_1_3Dconfig.PV_central_PD)
 
 MFs = [1, 2, 4, 8]
 results_indices = ['point ID', 0, 1, 2, 3, 4, 5, 6, 7, 8, 'COV corners', 'COV midpoints', 'Test result']
@@ -79,37 +78,43 @@ results_cols = ['point ID']
 for MF in MFs:
     results_cols.append(f'MF: {MF}')
 
-    diffuse_map = L.get_diffuse_mask(L.geometry,
-                                     scheme='Reinhart',
-                                     MF=MF,
-                                     n_small_suns=0)
+    discrete_sky = ReinhartSky(MF=MF).reinhart_patches
 
-    L.diffuse_mask = diffuse_map
+    # Iniation and run of light ray casting model (direct and diffuse) with points of interest and scene
+    L = Ray_casting_scene(mesh=M, geometry=PV_1_3Dconfig.PV_central_PD, discrete_sky=discrete_sky)
+
+    L.diffuse_mask = L.get_diffuse_mask(L.geometry)
+
+    diffuse_weights_map = L.get_diffuse_weights_map()
+
+    L.get_diffuse_shaded_weights_map(diffuse_weights_map)
 
     if PLOT:
         L.visualize_diffuse_light_map()
 
+    L.diffuse_shaded_weights_map = L.diffuse_shaded_weights_map.sum(axis=0)
+
     print(f'{MF=}')
-    print(L.diffuse_mask[0:3])
-    print(L.diffuse_mask[3:6])
-    print(L.diffuse_mask[6:9])
+    print(L.diffuse_shaded_weights_map[0:3])
+    print(L.diffuse_shaded_weights_map[3:6])
+    print(L.diffuse_shaded_weights_map[6:9])
 
     # Analyze corners
 
     corners_ids = [0, 2, 6, 8]
     print(10 * '-')
     print("Corners' values:")
-    print(L.diffuse_mask[corners_ids])
-    print('coef of var =', L.diffuse_mask[corners_ids].std() / L.diffuse_mask[corners_ids].mean())
-    cov_corners = L.diffuse_mask[corners_ids].std() / L.diffuse_mask[corners_ids].mean()
+    print(L.diffuse_shaded_weights_map[corners_ids])
+    print('coef of var =', L.diffuse_shaded_weights_map[corners_ids].std() / L.diffuse_shaded_weights_map[corners_ids].mean())
+    cov_corners = L.diffuse_shaded_weights_map[corners_ids].std() / L.diffuse_shaded_weights_map[corners_ids].mean()
 
     # Analyze midpoints
     midpoints_ids = [1, 3, 5, 7]
     print(10 * '-')
     print("Midpoints' values:")
-    print(L.diffuse_mask[midpoints_ids])
-    print('coef of var =', L.diffuse_mask[midpoints_ids].std() / L.diffuse_mask[midpoints_ids].mean())
-    cov_midpoints = L.diffuse_mask[midpoints_ids].std() / L.diffuse_mask[midpoints_ids].mean()
+    print(L.diffuse_shaded_weights_map[midpoints_ids])
+    print('coef of var =', L.diffuse_shaded_weights_map[midpoints_ids].std() / L.diffuse_shaded_weights_map[midpoints_ids].mean())
+    cov_midpoints = L.diffuse_shaded_weights_map[midpoints_ids].std() / L.diffuse_shaded_weights_map[midpoints_ids].mean()
 
 
     print(20*'=')
@@ -125,7 +130,10 @@ for MF in MFs:
         result = 'FAILED'
         print('Test failed.')
         # results.append({f'{MF=}': 'FAIL', 'cov corners': cov_corners, 'cov midpoints': cov_midpoints})
-    results.append([L.diffuse_mask[0], L.diffuse_mask[1], L.diffuse_mask[2], L.diffuse_mask[3], L.diffuse_mask[4], L.diffuse_mask[5], L.diffuse_mask[6], L.diffuse_mask[7], L.diffuse_mask[8], cov_corners, cov_midpoints, result])
+    results.append([L.diffuse_shaded_weights_map[0], L.diffuse_shaded_weights_map[1], L.diffuse_shaded_weights_map[2],
+                    L.diffuse_shaded_weights_map[3], L.diffuse_shaded_weights_map[4], L.diffuse_shaded_weights_map[5],
+                    L.diffuse_shaded_weights_map[6], L.diffuse_shaded_weights_map[7], L.diffuse_shaded_weights_map[8],
+                    cov_corners, cov_midpoints, result])
     print('')
 
 print('Computation is over')
