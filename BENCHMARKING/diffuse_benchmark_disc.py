@@ -24,7 +24,7 @@ PASE_Logger()
 VERBOSE = True
 DEBUG = False
 PLOT = False
-SAVE = False
+SAVE = True
 EMPTY_SCENE = False
 
 pyV.global_theme.allow_empty_mesh = True
