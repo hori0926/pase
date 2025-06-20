@@ -504,6 +504,9 @@ class Ray_casting_scene:
         :return: diffuse_mask: diffuse map binary mask for each source point and discrete_sky element. Shape: (n_sky_patches, n_source_points)
 
         """
+        if geometry.n_faces == 0 :
+            print("Geometry is empty. Returning full diffuse illumination.")
+            return np.ones(self.n_sourcepoints, dtype=np.float16)
 
         #Get direction of ray to reach the small suns and compute the sky view of each point
         pTarget = np.column_stack([self.discrete_sky.x,
@@ -531,30 +534,6 @@ class Ray_casting_scene:
                                                          retry=False)
         
         id_rays_stopped_filtred = self.self_intercept(SourcePoints,intercept_points,id_rays_stopped,tol = 0.01)
-        
-        
-        #Creation of a vector providing the sourceID from which each ray has been shooted
-        
-        SourceID = np.repeat(np.linspace(0,
-                                         self.n_sourcepoints-1,
-                                         self.n_sourcepoints),
-                             n_sky_elements,
-                             axis=0)
-        
-        #Touched provide a list with the sourceID of the intercept ray
-        #Then the number of time a ray from a position has been intercepted is counted
-        # and given in the counts variable
-        Touched = SourceID[id_rays_stopped_filtred]
-        unique, counts = np.unique(Touched, return_counts=True)
-
-        # Compute the cos(zenith angle) of all the small suns for the normalization
-        _, _zenith_angle_all = cf.get_zenith_angle_from_cart(TargetPoints)
-        _cos_zenith_angle_all = np.cos(_zenith_angle_all).reshape(self.n_sourcepoints, n_sky_elements)
-
-        # Compute the cos(zenith angle) of the small suns that do NOT contribute to the diffuse map
-        # (i.e. rays that were intercepted)
-
-        diffuse_mask = np.ones(_cos_zenith_angle_all.size, bool)
 
         diffuse_mask = np.ones(self.n_sourcepoints*n_sky_elements, bool)
         diffuse_mask[id_rays_stopped_filtred] = 0
@@ -708,7 +687,7 @@ class Ray_casting_scene:
             
             freq_deter = len(light_data[year]['GHI'])
             if (freq_deter == 8760 or freq_deter == 8784):
-                n = 1
+                n = 1  # n is the number of samples per hour : [h^-1]
             elif (freq_deter == 35040 or freq_deter == 35136):
                 n = 4
             elif (freq_deter == 52560 or freq_deter == 52704):
@@ -759,30 +738,53 @@ class Ray_casting_scene:
         else:
             pass
 
-    def compute_daily_diff_irradiation(self, df):
+    def get_diffuse_weights_map(self):
+        diffuse_weights_map = self.discrete_sky['cos(z)'] * self.discrete_sky['Normalized surf area']
+        # diffuse_weights_map = self.discrete_sky['cos(z)'] * self.discrete_sky['solid_angle_sr']
+        normalized_diffuse_weights_map = diffuse_weights_map/diffuse_weights_map.sum()
+        return normalized_diffuse_weights_map
+
+    def get_diffuse_shaded_weights_map(self, diffuse_weights_map):
+        self.diffuse_shaded_weights_map = np.expand_dims(diffuse_weights_map, -1) * self.diffuse_mask.T
+
+    def get_shaded_radiance_contrib(self, df):
+        radiance_distr = CIEStandardSky(self.discrete_sky,
+                                             df['azimuth'],
+                                             df['elevation'],
+                                             df['CIE Sky Type']).rel_radiance_distribution
+
+        # sky patch area and cos(z) weights map
+        diffuse_weights_map = self.get_diffuse_weights_map()
+
+        self.get_diffuse_shaded_weights_map(diffuse_weights_map)
+
+        # multiply by the mask
+        if type(self.geometry) == list:  # sun tracking
+            raise NotImplementedError('Sun tracking is temporarily broken')
+            # shaded_radiance_contrib = rel_radiance_contrib * self.diffuse_mask[:,time]
+        else:
+            shaded_radiance_contrib = np.expand_dims(radiance_distr, -1) * self.diffuse_shaded_weights_map
+
+        return shaded_radiance_contrib
+
+    def compute_daily_diff_irradiation(self, df, n_freq):
+        # n_freq is the number of samples per hour : [h^-1]
+
         # loop over each timestep in the day's dataframes
+        temp_list = []
         for i in range(len(df)):
-            unweighted_radiance = CIEStandardSky(self.discrete_sky,
-                                                 df['azimuth'].iloc[i],
-                                                 df['elevation'].iloc[i],
-                                                 df['CIE Sky Type'].iloc[i]).rel_radiance_distribution
+            shaded_radiance_contrib = self.get_shaded_radiance_contrib(df.iloc[i])
 
-            # sky patch area and cos(z) weighting
-            weighted_radiance = unweighted_radiance * self.discrete_sky['Normalized surf area'] * self.discrete_sky['cos(z)']
+            diff_irradiance_map = (shaded_radiance_contrib * df['DHI'].iloc[i]).sum(axis=0)
 
-            # normalize to relative radiance contributions
-            rel_radiance_contrib = weighted_radiance/np.sum(weighted_radiance)
+            # *60*60 to convert Wh to J ; *1e-6 to convert J to MJ ; /n_freq to account for time sampling
+            diff_irradiance_map_MJ_m2 = diff_irradiance_map * 60 * 60 * 1e-6/n_freq
 
-            # multiply by the mask
-            if type(self.geometry) == list:  # sun tracking
-                raise NotImplementedError('Sun tracking is temporarily broken')
-                # shaded_radiance_contrib = rel_radiance_contrib * self.diffuse_mask[:,time]
-            else:
-                shaded_radiance_contrib = rel_radiance_contrib.values * self.diffuse_mask
+            temp_list.append(diff_irradiance_map_MJ_m2)
 
-            diff_irradiance_map = (shaded_radiance_contrib * df['DHI'].iloc[i]).sum(axis=1)
+        integrated_diff_irradiance_map = np.array(temp_list).sum(axis=0)/n_freq
 
-            return diff_irradiance_map
+        return integrated_diff_irradiance_map
 
 
     def visualize_direct_light_map(self, Sun_P_map_to_visualize):
@@ -833,12 +835,12 @@ class Ray_casting_scene:
             diffuse_mask = self.diffuse_mask[:, Sun_P_map_to_visualize]
         else:
             geo = self.geometry
-            diffuse_mask = self.diffuse_mask
+            diffuse_shaded_weights_map = self.diffuse_shaded_weights_map
 
         open_pyvista_3D_visualization(self.sourcepoints[:, :-1],
-                                      np.array(diffuse_mask, dtype=np.float32),
+                                      np.array(diffuse_shaded_weights_map.sum(axis=0), dtype=np.float32),
                                       geo,
-                                      "Sky visibility map [-]")
+                                      "Unweighted shaded diffuse fuzzy mask [-]")
 
     def visualize_daily_irrad_map(self, year, julian_day):
         """
