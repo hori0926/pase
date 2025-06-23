@@ -64,7 +64,7 @@ Sun_positions_complete = Sun_positions(Loc_1['Latitude'],
 # Instantiation of the 3D PV central
 PV_1_3Dconfig = PV_Configuration_3D(PV_params_dict,
                                     Sun_positions_samp.solar_vector,
-                                    visualization=True)  # !!!! Problem with rotation angle that are negative
+                                    visualization=False)  # !!!! Problem with rotation angle that are negative
 
 # Initiation of the object containing points of interest to compute light
 M = Mesh()
@@ -84,22 +84,24 @@ discrete_sky = ReinhartSky(MF=Loc_1['MF']).reinhart_patches
 # Computation of sun and light data
 Light_instance = Light(WD.nyears_data, Sun_positions_complete)
 
-# Iniation and run of light ray casting model (direct and diffuse) with points of interest and scene
+# Instantiation of light ray casting model (direct and diffuse) with points of interest and scene
 L = Ray_casting_scene(mesh=M,
                       geometry=PV_1_3Dconfig.PV_central_PD,
                       discrete_sky=discrete_sky)
 
+# Run light ray casting model (direct and diffuse) with points of interest and scene
 L.get_light_maps(Sun_positions_samp.solar_vector,
                  visualization=False,
                  Sun_P_map_to_visualize=3)
 
 # Integration of irradiation along days
-L.get_daily_irradiation_map(Sun_positions_samp.SP, Light_instance.data, True,
-                            2005, 5)
+L.get_daily_irradiation_map(Sun_positions_samp.SP, Light_instance.data,
+                            visualization=True,
+                            year=2005, julian_day=5)
 
 L.visualize_direct_light_map(1)
 L.visualize_diffuse_light_map()
-L.visualize_daily_irrad_map(2007, 150)
+L.visualize_daily_irrad_map(2005, 15)
 
 
 ##############
