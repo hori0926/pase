@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 #Copyright (c) 2020-2024 - University of Liège - Digital Energy and Agriculture Lab (DEAL)
-#Author : Roxane Bruhwyler (roxane.bruhwyler@uliege.be or roxane.bruhwyler@hotmail.com)
+#Author : Bouvry Arnaud (abouvry@uliege.be)
 #This file is part of the PASE software, and is distributed under the MIT license.
 """"
 Benchmark the diffuse irradiance map
