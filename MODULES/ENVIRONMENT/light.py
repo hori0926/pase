@@ -452,7 +452,9 @@ class Ray_casting_scene:
         if type(self.geometry) == list:  # sun tracking
             sv = np.zeros((1,3))
             self.dir_mask = np.zeros((len(self.sourcepoints), len(sun_P[:, 0])))
-            self.diffuse_mask = np.zeros((len(self.sourcepoints), len(sun_P[:, 0])))
+            self.diffuse_mask = np.zeros((len(self.sourcepoints),
+                                          len(sun_P[:, 0]),
+                                          len(self.discrete_sky)))
             
             for time in range(len(sun_P[:,0])):
                 print(time)
@@ -461,7 +463,7 @@ class Ray_casting_scene:
                 sv[0,:] = sun_P[time,:]
                 dirrr_map = self.get_direct_mask(sv, geometry)
                 self.dir_mask[:, time] = dirrr_map
-                self.diffuse_mask[:, time] = difff_map
+                self.diffuse_mask[:, time, :] = difff_map
         else:  # no sun tracking
             self.diffuse_mask = self.get_diffuse_mask(self.geometry)
             self.dir_mask = self.get_direct_mask(sun_P, self.geometry)
@@ -707,6 +709,8 @@ class Ray_casting_scene:
             # Loop over days of year (doy) to compute daily irradiance.
             doy = dfWeatherMerged['index'].dt.dayofyear.unique()
             doy.sort()  # doy = [1, 2, 3, ..., 365]
+            if type(self.geometry)==list:
+                temp_list = []
             for day in doy:
                 
                 #Creation de sous dataframe comprenant les donnees du jour numero "day"
@@ -724,8 +728,30 @@ class Ray_casting_scene:
                     irradianceMap_diffus[day] = self.compute_daily_diff_irradiation(df_subShade_merged.dropna(), n)
                 else:  # sun tracking -> in this case, the mask changes at each time step
                     print(f'{day=}')
-                    irradianceMap_diffus[day] = np.sum(df_subShade_merged['DHI'].to_numpy()
-                                                       * self.diffuse_mask[:, list(df_subShade.index)], axis=1) * 10 ** -6 * 60 * 60 / n
+                    print(f'{df_subShade.index=}')
+                    # irradianceMap_diffus[day] = np.sum(df_subShade_merged['DHI'].to_numpy()
+                    #                                    * self.diffuse_mask[:, list(df_subShade.index)], axis=1) * 10 ** -6 * 60 * 60 / n
+
+                    # The following takes too long, as the loop advances the irradianceMap_diffus
+                    # grows and slows down execution
+                    # irradianceMap_diffus[
+                    #     day] = self.compute_daily_diff_irradiation(
+                    #     df_subShade_merged.dropna(), n)
+
+                    # The "rows_to_keep" is used to keep only rows with
+                    # non-zero DHI values in the df_subShade.index, used in
+                    # self.compute_daily_diff_irradiation() below.
+                    rows_to_keep = ~ df_subShade_merged['CIE Sky Type'].isna().values
+
+                    # TODO check this new syntax : is it more efficient ?
+                    temp_list.append(self.compute_daily_diff_irradiation(
+                        df_subShade_merged.dropna(), n, df_subShade.index[rows_to_keep]))
+
+                if day >= 5:
+                    break
+
+            if type(self.geometry) == list:
+                irradianceMap_diffus = dict(zip(doy, temp_list))
 
             #Conversion des dictionnaires en matrice numpy et ajout dans l attribut ad-hoc
             self.daily_irr_spat[year] = (pd.DataFrame.from_dict(irradianceMap_diffus).to_numpy()
@@ -745,7 +771,10 @@ class Ray_casting_scene:
         return normalized_diffuse_weights_map
 
     def get_diffuse_shaded_weights_map(self, diffuse_weights_map):
-        self.diffuse_shaded_weights_map = np.expand_dims(diffuse_weights_map, -1) * self.diffuse_mask.T
+        if self.diffuse_mask.ndim == 2:
+            self.diffuse_shaded_weights_map = np.expand_dims(diffuse_weights_map, -1) * self.diffuse_mask.T
+        elif self.diffuse_mask.ndim == 3:
+            self.diffuse_shaded_weights_map = np.expand_dims(diffuse_weights_map, axis=[1, 2]) * self.diffuse_mask.T
 
     def get_shaded_radiance_contrib(self, df):
         radiance_distr = CIEStandardSky(self.discrete_sky,
@@ -760,22 +789,34 @@ class Ray_casting_scene:
 
         # multiply by the mask
         if type(self.geometry) == list:  # sun tracking
-            raise NotImplementedError('Sun tracking is temporarily broken')
-            # shaded_radiance_contrib = rel_radiance_contrib * self.diffuse_mask[:,time]
+            if self.diffuse_shaded_weights_map.ndim == 2:
+                shaded_radiance_contrib = np.expand_dims(radiance_distr,
+                                                         -1) * self.diffuse_shaded_weights_map
+            elif self.diffuse_shaded_weights_map.ndim == 3:
+                shaded_radiance_contrib = np.expand_dims(radiance_distr,
+                                                         axis=[1, 2]) * self.diffuse_shaded_weights_map
         else:
             shaded_radiance_contrib = np.expand_dims(radiance_distr, -1) * self.diffuse_shaded_weights_map
 
         return shaded_radiance_contrib
 
-    def compute_daily_diff_irradiation(self, df, n_freq):
+    def compute_daily_diff_irradiation(self, df, n_freq, indices=None):
         # n_freq is the number of samples per hour : [h^-1]
+        # indices is the indices to use in the diffuse_mask in the case where sun tracking is activated
 
-        # loop over each timestep in the day's dataframes
+        # check if len(indices) == len(df), if not we need to drop some values in indices
+
+        # loop over each timestep in the day's dataframes --> maybe drop this loop to make use of "indices" whether there is sun tracking or not ?
         temp_list = []
         for i in range(len(df)):
             shaded_radiance_contrib = self.get_shaded_radiance_contrib(df.iloc[i])
 
-            diff_irradiance_map = (shaded_radiance_contrib * df['DHI'].iloc[i]).sum(axis=0)
+            if shaded_radiance_contrib.ndim == 2:
+                diff_irradiance_map = (shaded_radiance_contrib * df['DHI'].iloc[i]).sum(axis=0)
+            elif shaded_radiance_contrib.ndim == 3:
+                diff_irradiance_map = (
+                            shaded_radiance_contrib[:, indices[i], :] * df['DHI'].iloc[i]).sum(
+                    axis=0)
 
             # *60*60 to convert Wh to J ; *1e-6 to convert J to MJ ; /n_freq to account for time sampling
             diff_irradiance_map_MJ_m2 = diff_irradiance_map * 60 * 60 * 1e-6/n_freq

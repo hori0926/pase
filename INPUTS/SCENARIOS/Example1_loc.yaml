@@ -62,7 +62,7 @@ SkyDiscretizationScheme:
    Possibilities: [Reinhart, Fibonacci]
    Definition: Choose a sky discretization scheme, default is Reinhart. The resolution is set in field MF for Reinhart, in FibonacciSamples for Fibonacci
 MF:
-   Value: 1
+   Value: 2
    Type: integer
    Limit: [1,32]
    Definition: Multiplying Factor to apply in Reinhart discretization scheme. Subdivide each cell of the original Tregenza 145 scheme into MF cells
