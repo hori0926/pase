@@ -5,38 +5,23 @@
 #Authors : Roxane Bruhwyler (roxane.bruhwyler@uliege.be or roxane.bruhwyler@hotmail.com) and Nicolas De Cock (nicolas.decock1@gmail.com)
 #This file is part of the PASE software, and is distributed under the MIT license.
 
+from calendar import isleap
 import logging
 import numpy as np
 import pandas as pd
 import pyvista as pyV
 import pvlib.solarposition as pvlibSP
+from pvlib.atmosphere import get_relative_airmass
+from pvlib.irradiance import get_extra_radiation
 import matplotlib.pyplot as plt
 import os
 
 import MODULES.conversion_functions as cf
 from MODULES.DATA_MANAGEMENT.visualization_in_3D import open_pyvista_3D_visualization
-from MODULES.ENVIRONMENT.sky_model import ReinhartSky
+from MODULES.ENVIRONMENT.sky_model import ReinhartSky, fibonacci_half_sphere
+from MODULES.ENVIRONMENT.sky_model import CIEStandardSky
 
 logger = logging.getLogger(__name__)
-
-def fibonacci_half_sphere(samples=18):
-    """
-    Function computing a number of direction sampling a virtual upper half sphere with a center at 0,0,0
-    
-    Parameters:
-        samples (int): Number of directions
-
-    Returns:
-       Directions (np.array): Matrix (samples x 3) providing the direction
-    """
-    phi = np.pi * (3. - np.sqrt(5.))
-    i = np.linspace(0,samples-1,num=samples)
-    yp = (1 - i/float(samples-1))
-    radius = np.sqrt(1-yp**2) 
-    theta = phi * i 
-    xp = np.cos(theta) * radius
-    zp = np.sin(theta) * radius
-    return np.column_stack([xp,zp,yp])
 
 
 class Sun_positions:
@@ -104,7 +89,12 @@ class Sun_positions:
         return solar_vector
         
     def get_top_of_atm_radiation(self, index, n):
-        
+        """
+
+        :param index: datetime index
+        :param n: seems unused ?
+        :return: irradiance at top of atmosphere on a horizontal surface [W/m²]
+        """
         day_of_year = np.array(index.dayofyear)
         n_days_in_year = day_of_year[len(index)-1]
         solar_declination = self.get_solar_declination(day_of_year)
@@ -138,31 +128,51 @@ class Light:
     def __init__(self, WD, SP, ghi_multiplier=1):
         
         self.data = {}
-       
+        sky_type_lut_path = os.path.join('INPUTS', 'Igawa-5_sky_types_lut.csv')
+        self.sky_type_lut = pd.read_csv(sky_type_lut_path, sep=';')
+
         for year in WD.keys():
             
             GHI = WD[year]['G(h)'].to_numpy() * ghi_multiplier
             
-            if int(year)%4 == 0:                
+            if isleap(int(year)):
                 rad_top_atm = SP.sp_leapY['Top_atm_radiation'].to_numpy()
+                apparent_sun_zenith = SP.sp_leapY['apparent_zenith'].to_numpy()
+                sun_elevation = SP.sp_leapY['elevation'].to_numpy()
             else:
                 rad_top_atm = SP.sp_nonleapY['Top_atm_radiation'].to_numpy()
-                
+                apparent_sun_zenith = SP.sp_nonleapY['apparent_zenith'].to_numpy()
+                sun_elevation = SP.sp_nonleapY['elevation'].to_numpy()
+
             kt = self.get_clearness_sky_index(rad_top_atm, GHI)    
             DHI = self.get_diffuse_horizontal_radiation(kt, GHI)
             BHI = self.get_beam_horizontal_radiation(GHI, DHI)
             Ai = self.get_anisotropy_index(rad_top_atm, BHI)
             f = self.get_modulating_factor(GHI, BHI)
-            
+
+            # Extraterrestrial Normal Irradiance (used for the Kc and Cle below)
+            ENI = get_extra_radiation(WD[year]['DateTime'].dt.dayofyear.values)
+
+            # Meteorological indices Clear Sky Index (Kc) and Cloudless index
+            # (Cle) from Igawa (2014)
+            Kc = self.get_clear_sky_index(ENI, GHI, apparent_sun_zenith)
+            Cle = self.get_cloudless_index(DHI, GHI, sun_elevation)
+
+            cie_sky_type = self.get_sky_type(Kc, Cle)
+
             df = pd.DataFrame({'GHI': GHI.tolist(),
                                'BHI': BHI.tolist(),
                                'DHI': DHI.tolist(),
                                'rad_top_atm': rad_top_atm.tolist(),
                                'kt': kt.tolist(),
                                'Ai': Ai.tolist(),
-                               'f': f.tolist()}, index=WD[year].index)
+                               'f': f.tolist(),
+                               'Kc': Kc.tolist(),
+                               'Cle': Cle.tolist(),
+                               'CIE Sky Type': cie_sky_type},
+                              index=WD[year].index)
             
-            self.data[year] = df            
+            self.data[year] = df
                     
     def get_clearness_sky_index(self, rad_top_atm, GHI):
             
@@ -215,8 +225,63 @@ class Light:
         f[GHI>0] = np.sqrt(BHI[GHI>0]/GHI[GHI>0])
         
         return f
-    
-        
+
+    def get_clear_sky_index(self, ENI, GHI, apparent_sun_zenith):
+
+        # Get relative airmass from pvlib method
+        # (takes apparent zenith angle in [deg] for Kasten and Young 1989 model)
+        m = get_relative_airmass(apparent_sun_zenith, model='kastenyoung1989')
+
+        GHI_non_zero = GHI != 0
+
+        Kc = np.empty(len(GHI))
+        Kc[:] = np.nan
+
+        Kc = np.divide(GHI, 0.84 * ENI / m * np.exp(-0.054 * m), out=Kc, where=GHI_non_zero)
+
+        return Kc
+
+    def get_cloudless_index(self, DHI, GHI, sun_elevation):
+
+        sun_elevation_rad = np.deg2rad(sun_elevation)
+        GHI_non_zero = GHI != 0
+
+        # Cloud ratio [-]
+        Ce = self.get_cloud_ratio(DHI, GHI, GHI_non_zero)
+
+        # Standard cloud ratio [-]
+        Ces = (0.08302
+               + 0.5358 * np.exp(-17.3 * sun_elevation_rad)
+               + 0.3818 * np.exp(-3.2899 * sun_elevation_rad))
+
+        Cle = np.zeros(len(GHI))
+        Cle = np.divide((1 - Ce), (1 - Ces), out=Cle, where=GHI_non_zero)
+
+        return Cle
+
+    def get_cloud_ratio(self, DHI, GHI, GHI_non_zero):
+
+        Ce = np.zeros((len(GHI),))
+
+        Ce = np.divide(DHI, GHI, out=Ce, where=GHI_non_zero)
+
+        return Ce
+
+    def get_sky_type(self, Kc_target, Cle_target):
+
+        mydf = pd.DataFrame({'Kc': Kc_target, 'Cle': Cle_target})
+        temp_list = []
+        for k, v in mydf.iterrows():
+            if np.isnan(v['Kc']):
+                temp_list.append(np.nan)
+            else:
+                i = ((self.sky_type_lut['Kc']-v['Kc']) *
+                     (self.sky_type_lut['Cle']-v['Cle'])).abs().idxmin()
+                temp_list.append(int(self.sky_type_lut['CIE Sky Type'].iloc[i]))
+
+        return temp_list
+
+
 class Sun_positions_sampled:
     
     def __init__(self, lat, long, precision_lvl, loc_name, freq_deter, TZ):
@@ -372,46 +437,44 @@ class Ray_casting_scene:
     The class is initiate with a mesh containing the source points and a geometry
     '''
     #The class light shade scene init with a geometry (pyvista.polydata) and a mesh instance
-    def __init__(self,mesh,geometry):
+    def __init__(self, mesh, geometry, discrete_sky):
         self.mesh = mesh
         self.sourcepoints = self.mesh.get_sourcepoints()
+
         self.geometry = geometry
         self.n_sourcepoints = self.sourcepoints.shape[0]
         self.sources_flag_dict = mesh.get_sources_flag_dict()
-        
-        
-    def get_light_maps(self, sun_P, scheme='Reinhart', MF=1, n_small_suns=180, visualization=False, Sun_P_map_to_visualize=None):
-    
-        if type(self.geometry) == list:
+
+        self.discrete_sky = discrete_sky
+
+    def get_light_maps(self, sun_P, visualization=False, Sun_P_map_to_visualize=None):
+
+        if type(self.geometry) == list:  # sun tracking
             sv = np.zeros((1,3))
-            self.dir_map = np.zeros((len(self.sourcepoints),len(sun_P[:,0])))
-            self.diff_map = np.zeros((len(self.sourcepoints),len(sun_P[:,0])))
+            self.dir_mask = np.zeros((len(self.sourcepoints), len(sun_P[:, 0])))
+            self.diffuse_mask = np.zeros((len(self.sourcepoints),
+                                          len(sun_P[:, 0]),
+                                          len(self.discrete_sky)))
             
             for time in range(len(sun_P[:,0])):
                 print(time)
                 geometry = self.geometry[time]
-                difff_map = self.diffuse_map(geometry,
-                                             scheme=scheme,
-                                             MF=MF,
-                                             n_small_suns=n_small_suns)
+                difff_map = self.get_diffuse_mask(geometry)
                 sv[0,:] = sun_P[time,:]
-                dirrr_map = self.direct_map(sv, geometry)
-                self.dir_map[:,time] = dirrr_map 
-                self.diff_map[:,time] = difff_map
-        else:
-            self.diff_map = self.diffuse_map(self.geometry,
-                                             scheme=scheme,
-                                             MF=MF,
-                                             n_small_suns=n_small_suns)
-            self.dir_map = self.direct_map(sun_P, self.geometry)
-            
-            
+                dirrr_map = self.get_direct_mask(sv, geometry)
+                self.dir_mask[:, time] = dirrr_map
+                self.diffuse_mask[:, time, :] = difff_map
+        else:  # no sun tracking
+            self.diffuse_mask = self.get_diffuse_mask(self.geometry)
+            self.dir_mask = self.get_direct_mask(sun_P, self.geometry)
+
+
         if visualization == True:
             self.visualize_direct_light_map(Sun_P_map_to_visualize)
             self.visualize_diffuse_light_map(Sun_P_map_to_visualize)
         else:
             pass
-        
+
 
     def self_intercept(self,SourcePoints,intercept_points,id_rays_stopped,tol = 0.01):
         """
@@ -433,45 +496,36 @@ class Ray_casting_scene:
         return np.unique(id_rays_stopped[delta>tol])
         
  
-    def diffuse_map(self, geometry, scheme='Reinhart', MF=1, n_small_suns=180):
+    def get_diffuse_mask(self, geometry):
         """
-        Public method, compute the diffuse light at the point sources defined in the input mesh using
-         the approximation of a isotropic half sphere sky. 
-         The method uses the mesh and the geometry set at the initialization of the instance
-        
-        Parameters:
-            n_small_suns (int): number of sources consider in the sky for the diffuse light computation
-            higher number will provide a better accuracy but heavier computation
+        Public method, compute the diffuse light at the point sources defined
+        in the input mesh (see this class' constructor) under a
+        discrete_sky sky model.
 
-        Returns:
-           Diffu (np.array 1 x n):  Providing a vector with the fraction ([0-1]) of diffuse light 
-                                   for each of the "n" source points defined in the mesh
+        :param geometry: geometry set at the initialization of the instance
+        :return: diffuse_mask: diffuse map binary mask for each source point and discrete_sky element. Shape: (n_sky_patches, n_source_points)
+
         """
-      
-    
+        if geometry.n_faces == 0 :
+            print("Geometry is empty. Returning full diffuse illumination.")
+            return np.ones(self.n_sourcepoints, dtype=np.float16)
+
         #Get direction of ray to reach the small suns and compute the sky view of each point
-        if scheme.lower() == 'reinhart':
-            sky = ReinhartSky(MF=MF)
-            pTarget = np.column_stack([sky.reinhart_patches.x,
-                                       sky.reinhart_patches.y,
-                                       sky.reinhart_patches.z])
-            n_small_suns = len(sky.reinhart_patches)
-        elif scheme.lower() == 'fibonacci':
-            pTarget = fibonacci_half_sphere(n_small_suns)
-        else:
-            raise NotImplementedError('Unrecognized sky discretization scheme')
+        pTarget = np.column_stack([self.discrete_sky.x,
+                                   self.discrete_sky.y,
+                                   self.discrete_sky.z])
+        n_sky_elements = len(self.discrete_sky)
         
-        
-        #Creation of the source points array (Nx3) with N = len(Source) * len(n_small_suns)
+        #Creation of the source points array (Nx3) with N = len(Source) * len(n_sky_elements)
         SourcePoints = np.repeat(np.column_stack((
                                                   self.sourcepoints[:,0],
                                                   self.sourcepoints[:,1],
                                                   self.sourcepoints[:,2]
                                                  )),
-                                      n_small_suns,
+                                      n_sky_elements,
                                       axis=0)
         
-        #Creation of the target points array (Nx3) with N = len(Source) * len(n_small_suns)
+        #Creation of the target points array (Nx3) with N = len(Source) * len(n_sky_elements)
         TargetPoints = np.tile(pTarget,[self.n_sourcepoints,1])
         
         #Computation of the ray interception of the N rays
@@ -482,42 +536,13 @@ class Ray_casting_scene:
                                                          retry=False)
         
         id_rays_stopped_filtred = self.self_intercept(SourcePoints,intercept_points,id_rays_stopped,tol = 0.01)
-        
-        
-        #Creation of a vector providing the sourceID from which each ray has been shooted
-        
-        SourceID = np.repeat(np.linspace(0,
-                                         self.n_sourcepoints-1,
-                                         self.n_sourcepoints),
-                             n_small_suns,
-                             axis=0)
-        
-        #Touched provide a list with the sourceID of the intercept ray
-        #Then the number of time a ray from a position has been intercepted is counted
-        # and given in the counts variable
-        Touched = SourceID[id_rays_stopped_filtred]
-        unique, counts = np.unique(Touched, return_counts=True)
 
-        # Compute the cos(zenith angle) of all the small suns for the normalization
-        _, _zenith_angle_all = cf.get_zenith_angle_from_cart(TargetPoints)
-        _cos_zenith_angle_all = np.cos(_zenith_angle_all).reshape(self.n_sourcepoints, n_small_suns)
+        diffuse_mask = np.ones(self.n_sourcepoints*n_sky_elements, bool)
+        diffuse_mask[id_rays_stopped_filtred] = 0
 
-        # Compute the cos(zenith angle) of the small suns that do NOT contribute to the diffuse map
-        # (i.e. rays that were intercepted)
+        diffuse_mask = diffuse_mask.reshape(self.n_sourcepoints, n_sky_elements)
 
-        _mask = np.ones(_cos_zenith_angle_all.size, bool)
-        _mask[id_rays_stopped_filtred] = 0
-        _cos_zenith_angle_blocked = _cos_zenith_angle_all.copy()
-        _mask = _mask.reshape(self.n_sourcepoints, n_small_suns)
-        _cos_zenith_angle_blocked[_mask] = 0
-
-        #Creation of the empty matrix of sky view
-        Diffu = np.ones(self.n_sourcepoints, dtype=np.float16)
-
-        #Computation of the sky view by removing the fraction of intercepted ray at each location
-        Diffu[unique.astype("int")] = 1 - np.sum(_cos_zenith_angle_blocked[unique.astype("int"), :], axis=1)/np.sum(_cos_zenith_angle_all[unique.astype("int"), :], axis=1)
-
-        return Diffu
+        return diffuse_mask
 
     def get_direct_map_by_flag(self,Flags):
         """
@@ -532,7 +557,7 @@ class Ray_casting_scene:
         """
 
         Index = self.mesh.get_source_points_index(Flags)
-        return self.dir_map[Index,:]
+        return self.dir_mask[Index, :]
     
     def get_diffuse_map_by_flag(self,Flags):
         """
@@ -548,7 +573,7 @@ class Ray_casting_scene:
         """
         
         Index = self.mesh.get_source_points_index(Flags)
-        return self.diff_map[Index]
+        return self.diffuse_mask[Index]
     
     
     def get_irradiation_map_by_flag(self,Flags):
@@ -567,7 +592,7 @@ class Ray_casting_scene:
         Index = self.mesh.get_source_points_index(Flags)
         return {y:self.daily_irr_spat[y][:,Index] for y in self.daily_irr_spat}
     
-    def direct_map(self, sun_P, geometry):
+    def get_direct_mask(self, sun_P, geometry):
         """
         Public method, compute the direct light at the point sources defined in the input mesh for
          the positions provide in the sun_P input.
@@ -624,7 +649,9 @@ class Ray_casting_scene:
     
        
     
-    def get_daily_irradiation_map(self, SP_sampled, light_data, visualization=False, year=None, julian_day=None):
+    def get_daily_irradiation_map(self, SP_sampled, light_data,
+                                  visualization=False,
+                                  year=None, julian_day=None):
         """
         Public method, compute the daily diffuse direct and total irradiation for each location of the input mesh.
         The results are written as an attribute of the class instance
@@ -653,26 +680,24 @@ class Ray_casting_scene:
         dfShade = SP_sampled.tz_localize(None).reset_index()
         dfShade['doy'] = dfShade['index'].dt.dayofyear
         dfShade['RefDate'] = pd.to_datetime(dfShade['index'].dt.date)
- #       dfShade['hour'] = dfShade['index'].dt.hour
+        # dfShade['hour'] = dfShade['index'].dt.hour
         dfShade['second'] = pd.to_timedelta(dfShade['index'].dt.time.astype(str)).dt.total_seconds()
- #       dfShade['RefHour'] = dfShade['hour'] 
+        # dfShade['RefHour'] = dfShade['hour']
         dfShade['RefSecond'] = dfShade['second'] 
 
         for year in light_data: 
             
             freq_deter = len(light_data[year]['GHI'])
             if (freq_deter == 8760 or freq_deter == 8784):
-                n = 1
+                n = 1  # n is the number of samples per hour : [h^-1]
             elif (freq_deter == 35040 or freq_deter == 35136):
                 n = 4
             elif (freq_deter == 52560 or freq_deter == 52704):
                 n = 6
                 
-  
-            #dfWeather = light_data[year].tz_localize('Etc/GMT+0').reset_index()
+
             dfWeather = light_data[year].tz_localize(None).reset_index()
             dfWeather['doy'] = dfWeather['index'].dt.dayofyear
-     #       dfWeather['hour'] = dfWeather['index'].dt.hour
             dfWeather['second'] = pd.to_timedelta(dfWeather['index'].dt.time.astype(str)).dt.total_seconds()
 
             # Jointure entre les données météos et les données d'ombrage en vue de déterminée la date/index liée aux données d'ombrage
@@ -681,43 +706,131 @@ class Ray_casting_scene:
             irradianceMap_direct = {}
             irradianceMap_diffus = {}
             
-            # Boucle sur les n jours de l'annee afin de calculer l'irradiation journaliere
+            # Loop over days of year (doy) to compute daily irradiance.
             doy = dfWeatherMerged['index'].dt.dayofyear.unique()
-            doy.sort()
+            doy.sort()  # doy = [1, 2, 3, ..., 365]
+            if type(self.geometry)==list:
+                temp_list = []
             for day in doy:
                 
-                #Creation de sous dataframe comprenant les donnees du jour numero "doy"
+                #Creation de sous dataframe comprenant les donnees du jour numero "day"
                 sublight_df = dfWeatherMerged.loc[dfWeatherMerged['index'].dt.dayofyear==day,:]
                 df_subShade = dfShade.loc[sublight_df['RefDate'].unique()[0]==dfShade['RefDate']]
                 df_subShade_merged = df_subShade.join(sublight_df[['second','BHI','GHI','DHI']].set_index('second'),on='second',how='left',rsuffix='_',lsuffix="__")
                 
                 #df_subShade_merged = df_subShade.join(sublight_df[['hour','BHI','GHI','DHI']].set_index('hour'),on='hour',how='left',rsuffix='_',lsuffix="__")
                 #Jointure sur l'instant de la journee la plus proche sur base des secondes écoulées depuis le debut de la journee
-                df_subShade_merged = pd.merge_asof(df_subShade,sublight_df[['second','BHI','GHI','DHI','doy']].set_index('second'),on=['second'],direction='nearest',suffixes=('_x','_y')).sort_values('second')
+                df_subShade_merged = pd.merge_asof(df_subShade,sublight_df[['second','BHI','GHI','DHI','doy', 'CIE Sky Type']].set_index('second'),on=['second'],direction='nearest',suffixes=('_x','_y')).sort_values('second')
 
                 #Calcul de l'irradiation directe et diffuse dans ce jour et injection de la donnee dans le dictionnaire lie
-                irradianceMap_direct[day] = np.sum(self.dir_map[:,list(df_subShade.index)] * df_subShade_merged['BHI'].to_numpy(),axis=1)*10**-6*60*60/n
-                if type(self.geometry) != list:
-                    irradianceMap_diffus[day] = np.sum(df_subShade_merged['DHI'].to_numpy())*self.diff_map*10**-6*60*60/n
-                else:
-                    print('day')
-                    irradianceMap_diffus[day] = np.sum(df_subShade_merged['DHI'].to_numpy()*self.diff_map[:,list(df_subShade.index)], axis=1)*10**-6*60*60/n
-            
+                irradianceMap_direct[day] = np.sum(self.dir_mask[:, list(df_subShade.index)] * df_subShade_merged['BHI'].to_numpy(), axis=1) * 10 ** -6 * 60 * 60 / n
+                if type(self.geometry) != list:  # no sun tracking
+                    irradianceMap_diffus[day] = self.compute_daily_diff_irradiation(df_subShade_merged.dropna(), n)
+                else:  # sun tracking -> in this case, the mask changes at each time step
+                    print(f'{day=}')
+                    print(f'{df_subShade.index=}')
+                    # irradianceMap_diffus[day] = np.sum(df_subShade_merged['DHI'].to_numpy()
+                    #                                    * self.diffuse_mask[:, list(df_subShade.index)], axis=1) * 10 ** -6 * 60 * 60 / n
+
+                    # The following takes too long, as the loop advances the irradianceMap_diffus
+                    # grows and slows down execution
+                    # irradianceMap_diffus[
+                    #     day] = self.compute_daily_diff_irradiation(
+                    #     df_subShade_merged.dropna(), n)
+
+                    # The "rows_to_keep" is used to keep only rows with
+                    # non-zero DHI values in the df_subShade.index, used in
+                    # self.compute_daily_diff_irradiation() below.
+                    rows_to_keep = ~ df_subShade_merged['CIE Sky Type'].isna().values
+
+                    # TODO check this new syntax : is it more efficient ?
+                    temp_list.append(self.compute_daily_diff_irradiation(
+                        df_subShade_merged.dropna(), n, df_subShade.index[rows_to_keep]))
+
+                if day >= 5:
+                    break
+
+            if type(self.geometry) == list:
+                irradianceMap_diffus = dict(zip(doy, temp_list))
+
             #Conversion des dictionnaires en matrice numpy et ajout dans l attribut ad-hoc
-            self.daily_irr_spat[year] = pd.DataFrame.from_dict(irradianceMap_diffus).to_numpy()    + pd.DataFrame.from_dict(irradianceMap_direct).to_numpy() 
+            self.daily_irr_spat[year] = (pd.DataFrame.from_dict(irradianceMap_diffus).to_numpy()
+                                         + pd.DataFrame.from_dict(irradianceMap_direct).to_numpy())
             self.daily_dir_irr_spat[year] = pd.DataFrame.from_dict(irradianceMap_direct).to_numpy()    
-            self.daily_diff_irr_spat[year] = pd.DataFrame.from_dict(irradianceMap_diffus).to_numpy()
-            
-            
+            self.daily_diff_irr_spat[year] = pd.DataFrame.from_dict(irradianceMap_diffus).to_numpy()     
+
         if visualization == True:
             self.visualize_daily_irrad_map(year, julian_day)
         else:
             pass
-            
+
+    def get_diffuse_weights_map(self):
+        diffuse_weights_map = self.discrete_sky['cos(z)'] * self.discrete_sky['Normalized surf area']
+        # diffuse_weights_map = self.discrete_sky['cos(z)'] * self.discrete_sky['solid_angle_sr']
+        normalized_diffuse_weights_map = diffuse_weights_map/diffuse_weights_map.sum()
+        return normalized_diffuse_weights_map
+
+    def get_diffuse_shaded_weights_map(self, diffuse_weights_map):
+        if self.diffuse_mask.ndim == 2:
+            self.diffuse_shaded_weights_map = np.expand_dims(diffuse_weights_map, -1) * self.diffuse_mask.T
+        elif self.diffuse_mask.ndim == 3:
+            self.diffuse_shaded_weights_map = np.expand_dims(diffuse_weights_map, axis=[1, 2]) * self.diffuse_mask.T
+
+    def get_shaded_radiance_contrib(self, df):
+        radiance_distr = CIEStandardSky(self.discrete_sky,
+                                             df['azimuth'],
+                                             df['elevation'],
+                                             df['CIE Sky Type']).rel_radiance_distribution
+
+        # sky patch area and cos(z) weights map
+        diffuse_weights_map = self.get_diffuse_weights_map()
+
+        self.get_diffuse_shaded_weights_map(diffuse_weights_map)
+
+        # multiply by the mask
+        if type(self.geometry) == list:  # sun tracking
+            if self.diffuse_shaded_weights_map.ndim == 2:
+                shaded_radiance_contrib = np.expand_dims(radiance_distr,
+                                                         -1) * self.diffuse_shaded_weights_map
+            elif self.diffuse_shaded_weights_map.ndim == 3:
+                shaded_radiance_contrib = np.expand_dims(radiance_distr,
+                                                         axis=[1, 2]) * self.diffuse_shaded_weights_map
+        else:
+            shaded_radiance_contrib = np.expand_dims(radiance_distr, -1) * self.diffuse_shaded_weights_map
+
+        return shaded_radiance_contrib
+
+    def compute_daily_diff_irradiation(self, df, n_freq, indices=None):
+        # n_freq is the number of samples per hour : [h^-1]
+        # indices is the indices to use in the diffuse_mask in the case where sun tracking is activated
+
+        # check if len(indices) == len(df), if not we need to drop some values in indices
+
+        # loop over each timestep in the day's dataframes --> maybe drop this loop to make use of "indices" whether there is sun tracking or not ?
+        temp_list = []
+        for i in range(len(df)):
+            shaded_radiance_contrib = self.get_shaded_radiance_contrib(df.iloc[i])
+
+            if shaded_radiance_contrib.ndim == 2:
+                diff_irradiance_map = (shaded_radiance_contrib * df['DHI'].iloc[i]).sum(axis=0)
+            elif shaded_radiance_contrib.ndim == 3:
+                diff_irradiance_map = (
+                            shaded_radiance_contrib[:, indices[i], :] * df['DHI'].iloc[i]).sum(
+                    axis=0)
+
+            # *60*60 to convert Wh to J ; *1e-6 to convert J to MJ ; /n_freq to account for time sampling
+            diff_irradiance_map_MJ_m2 = diff_irradiance_map * 60 * 60 * 1e-6/n_freq
+
+            temp_list.append(diff_irradiance_map_MJ_m2)
+
+        integrated_diff_irradiance_map = np.array(temp_list).sum(axis=0)/n_freq
+
+        return integrated_diff_irradiance_map
+
 
     def visualize_direct_light_map(self, Sun_P_map_to_visualize):
         """
-        Open the visualization of the direct light map for a specific 
+        Open the visualization of the direct light map for a specific
         sun position corresponding to the sun positions sampled vector
 
         Parameters
@@ -730,21 +843,20 @@ class Ray_casting_scene:
         None.
 
         """
-        
+
         if type(self.geometry) == list:
             geo = self.geometry[Sun_P_map_to_visualize]
         else:
             geo = self.geometry
-        
-        open_pyvista_3D_visualization(self.sourcepoints[:,:-1], 
-                                      self.dir_map[:,Sun_P_map_to_visualize], 
+
+        open_pyvista_3D_visualization(self.sourcepoints[:, :-1],
+                                      self.dir_mask[:, Sun_P_map_to_visualize],
                                       geo,
                                       "Direct map [-]")
-        
 
     def visualize_diffuse_light_map(self, Sun_P_map_to_visualize=None):
         """
-        Open the visualization of the diffuse light map for a specific 
+        Open the visualization of the diffuse light map for a specific
         tilt of the PV modules if there is a rotation axis
         (corresponding to a sun position from the sun positions sampled vector)
 
@@ -758,23 +870,22 @@ class Ray_casting_scene:
         None.
 
         """
-        
+
         if type(self.geometry) == list:
             geo = self.geometry[Sun_P_map_to_visualize]
-            diff_map = self.diff_map[:,Sun_P_map_to_visualize]
+            diffuse_mask = self.diffuse_mask[:, Sun_P_map_to_visualize]
         else:
             geo = self.geometry
-            diff_map = self.diff_map
-        
-        open_pyvista_3D_visualization(self.sourcepoints[:,:-1], 
-                                      np.array(diff_map, dtype=np.float32), 
-                                      geo,
-                                      "Sky visibility map [-]")
+            diffuse_shaded_weights_map = self.diffuse_shaded_weights_map
 
-            
+        open_pyvista_3D_visualization(self.sourcepoints[:, :-1],
+                                      np.array(diffuse_shaded_weights_map.sum(axis=0), dtype=np.float32),
+                                      geo,
+                                      "Unweighted shaded diffuse fuzzy mask [-]")
+
     def visualize_daily_irrad_map(self, year, julian_day):
         """
-        Open the visualization of the daily irradiation map 
+        Open the visualization of the daily irradiation map
         for a specific year and julian day
 
         Parameters
@@ -789,14 +900,17 @@ class Ray_casting_scene:
         None.
 
         """
-      
+
         if type(self.geometry) == list:
             geo = self.geometry[0]
         else:
             geo = self.geometry
-        
-        open_pyvista_3D_visualization(self.sourcepoints[:,:-1], 
-                                      self.daily_irr_spat[str(year)][:,julian_day], 
+
+        open_pyvista_3D_visualization(self.sourcepoints[:, :-1],
+                                      self.daily_irr_spat[str(year)][:,
+                                      julian_day],
                                       geo,
-                                      "Total irradiation reaching the ground on the julian day "+str(julian_day)+" of "+ str(year) +" [MJ/m²]")
+                                      "Total irradiation reaching the ground on the julian day " + str(
+                                          julian_day) + " of " + str(
+                                          year) + " [MJ/m²]")
 

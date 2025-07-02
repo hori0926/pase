@@ -1,14 +1,23 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
 """
+Copyright (c) 2020-2024 - University of Liège - Digital Energy and Agriculture Lab (DEAL)
+Author : Bouvry Arnaud (abouvry@uliege.be)
+This file is part of the PASE software, and is distributed under the MIT license.
+
 Sky subdivision after:
 Bourgeois, Denis & Reinhart, C. & Ward, G. (2008). Standard daylight coefficient model for dynamic daylighting simulations. Building Research and Information - BUILDING RES INFORM. 36. 10.1080/09613210701446325.
 Paper openly available on Researchgate: https://www.google.com/url?sa=t&source=web&rct=j&opi=89978449&url=https://www.researchgate.net/publication/228683789_Standard_daylight_coefficient_model_for_dynamic_daylighting_simulations&ved=2ahUKEwjp96OWi_iLAxWj8LsIHea6LUMQFnoECAoQAQ&usg=AOvVaw060IkWjmPP1qEXHvIA08C6
-
 """
 
+import cProfile
 import logging
 import math
 import numpy as np
+import os
 import pandas as pd
+from pathlib import Path
 from matplotlib import pyplot as plt
 import matplotlib
 matplotlib.use('TkAgg')
@@ -16,6 +25,27 @@ matplotlib.use('TkAgg')
 from MODULES.conversion_functions import sph_to_cart
 
 logger = logging.getLogger(__name__)
+
+
+def fibonacci_half_sphere(samples=18):
+    """
+    Function computing a number of direction sampling a virtual upper half sphere with a center at 0,0,0
+
+    Parameters:
+        samples (int): Number of directions
+
+    Returns:
+       Directions (np.array): Matrix (samples x 3) providing the direction
+    """
+    phi = np.pi * (3. - np.sqrt(5.))
+    i = np.linspace(0, samples - 1, num=samples)
+    yp = (1 - i / float(samples - 1))
+    radius = np.sqrt(1 - yp ** 2)
+    theta = phi * i
+    xp = np.cos(theta) * radius
+    zp = np.sin(theta) * radius
+    return np.column_stack([xp, zp, yp])
+
 
 class ReinhartSky:
 
@@ -37,6 +67,9 @@ class ReinhartSky:
 
         # Compute x, y, z coordinates of unit vectors pointing towards the sky patches
         self.get_patches_xyz()
+
+        # Compute cos(zenith angle), used in irradiance computations
+        self.compute_cos_zenith()
 
     def get_original_tregenza(self):
         original_tregenza_segments = pd.DataFrame()
@@ -112,12 +145,14 @@ class ReinhartSky:
         return reinhart_sky, reinhart_num_total
 
     def build_patches(self):
-        self.reinhart_patches = pd.DataFrame()
         self.patch_id = 0
         self.cols = ['row', 'patch_id', 'patch_id_in_row', 'd_el', 'd_az', 'el',
                      'az', 'solid_angle_sr']
+
+        # temporary list that will be appended to (dictionaries) in the loop,
+        # then converted to Dataframe after the loop
+        temp_list = []
         for row in self.reinhart_sky['row']:
-            # print(f'{row=}')
             d_az = 360 / \
                    self.reinhart_sky[self.reinhart_sky['row'] == row][
                        'num_segments'].values[
@@ -125,20 +160,21 @@ class ReinhartSky:
             el = self.alpha * (row + 1 / 2)  # [deg]
 
             for segment in range(self.reinhart_sky['num_segments'].iloc[row]):
-                # print(f'{segment=}')
                 az = d_az * (segment + 1 / 2)  # [deg]
                 solid_angle = self.compute_solid_angle_from_elev_azim(el,
-                                                                      d_az)
+                                                                      d_az)  # [sr]
 
-                df = pd.DataFrame(
-                    [[row, self.patch_id, segment, self.alpha, d_az, el, az,
-                      solid_angle]],
-                    columns=self.cols)
+                # Dictionary that will be appended to temp_list
+                dict = {'row': row, 'patch_id': self.patch_id, 'patch_id_in_row': segment,
+                        'd_el': self.alpha, 'd_az': d_az, 'el': el,
+                     'az': az, 'solid_angle_sr': solid_angle}
 
-                self.reinhart_patches = pd.concat([self.reinhart_patches, df],
-                                             ignore_index=True)
+                temp_list.append(dict)
 
                 self.patch_id += 1
+
+            # Convert the list of dictionaries to DataFrame
+            self.reinhart_patches = pd.DataFrame.from_records(temp_list)
 
     def add_top_patch(self):
         top_row = max(self.reinhart_sky['row']) + 1
@@ -191,9 +227,9 @@ class ReinhartSky:
 
     def compute_surface_areas(self):
         # Compute surf area of each patch
-        self.reinhart_patches['surf area'] = self.reinhart_patches['solid_angle_sr'] / (
+        self.reinhart_patches['Normalized surf area'] = self.reinhart_patches['solid_angle_sr'] / (
                 2 * np.pi)
-        sum_surf_areas = self.reinhart_patches['surf area'].sum()
+        sum_surf_areas = self.reinhart_patches['Normalized surf area'].sum()
 
         logger.debug(f'Sum of surface areas = {sum_surf_areas:.4g}')
 
@@ -202,9 +238,9 @@ class ReinhartSky:
         sum_solid_angles = self.reinhart_patches['solid_angle_sr'].sum()
         sum_solid_angles_div_pi = sum_solid_angles / np.pi
         logger.debug(f'Sum of solid angles = {sum_solid_angles_div_pi:.4g} * pi')
-        if not math.isclose(sum_solid_angles, 2*np.pi):
+        if not math.isclose(sum_solid_angles, 2*np.pi, rel_tol=5e-3):
             logger.warning('Sum of solid angles seems off, check the sky discretization scheme')
-            logger.warning(f'Sum of solid angles = {sum_solid_angles_div_pi:.4g} * pi')
+            logger.warning(f'Sum of solid angles = {sum_solid_angles_div_pi:.6g} * pi')
 
     def get_patches_xyz(self):
         # Compute xyz coords on a unit sphere (actually half sphere since it's the sky dome)
@@ -213,6 +249,9 @@ class ReinhartSky:
         self.reinhart_patches['z'] = sph_to_cart(units='deg',
                                                  azimut=self.reinhart_patches['az'],
                                                  elev=self.reinhart_patches['el'])
+
+    def compute_cos_zenith(self):
+        self.reinhart_patches['cos(z)'] = np.cos(np.deg2rad(90-self.reinhart_patches['el']))
 
     def test_MFs(self):
         MFs = np.arange(1, 33)
@@ -262,9 +301,215 @@ class ReinhartSky:
         plt.show()
 
 
+class CIEStandardSky:
+    """
+    Generate a standard radiance distribution among the 15 CIE General Skies.
+    """
+
+    def __init__(self, discrete_sky,
+                 sun_az, sun_el,
+                 sky_type=5):
+
+        self.sky = discrete_sky
+
+        self.az = discrete_sky['az'].values
+        self.el = discrete_sky['el'].values
+
+        self.az_s = sun_az  # [°] Sun azimuth (145° is south-east)
+        self.el_s = sun_el  # [°]  Sun elevation
+
+        self.sky_type = int(sky_type)
+
+        self.rel_radiance_distribution = self.compute_rel_radiance()
+
+
+    def compute_sph_angular_dist(self, Z, Z_s, az, az_s):
+        """
+
+        :param Z: Sky patch zenith angle [deg]
+        :param Z: float
+        :param Z_s: Solar zenith angle [deg]
+        :param Z_s: float
+        :param az: Sky patch azimuth angle from north [deg]
+        :param az: float
+        :param az_s: Solar azimuth angle from north [deg]
+        :param az_s: float
+        :return: chi = Spherical angular distance [rad]
+        """
+
+        # Convert all angles from degrees to radians
+        Z = np.deg2rad(Z)
+        Z_s = np.deg2rad(Z_s)
+        az = np.deg2rad(az)
+        az_s = np.deg2rad(az_s)
+
+        # Absolute difference in azimuth angles
+        Az = np.abs(az - az_s)
+
+        # Angular distance chi
+        chi = np.arccos(
+            np.cos(Z_s) * np.cos(Z) + np.sin(Z_s) * np.sin(Z) * np.cos(Az))
+
+        return chi
+
+    def gradation_fun(self, a, b, Z):
+        """
+        Gradation function. It is not used as is but vectorized in compute_gradation().
+
+        :param a: Horizon-zenith gradient (gradation parameter) [-]
+        :type a: float
+        :param b: Gradient intensity (gradation parameter) [-]
+        :type b: float
+        :param Z: Zenith angle [deg]
+        :type Z: float
+        :return: gradation function value [-]
+        """
+        if math.isclose(Z, np.pi / 2):
+            return 1
+        else:
+            return 1 + a * np.exp(b / np.cos(Z))
+
+    def compute_gradation(self, a, b, Z):
+        """
+        Vectorizes and computes the gradation function
+
+        :param a: Horizon-zenith gradient (gradation parameter) [-]
+        :type a: float
+        :param b: Gradient intensity (gradation parameter) [-]
+        :type b: float
+        :param Z: Zenith angle [deg]
+        :type Z: Nx1 array of float
+        :return: gradation function [-], same shape as Z
+        """
+
+        v_gradation = np.vectorize(self.gradation_fun)
+
+        Z = np.deg2rad(Z)
+
+        return v_gradation(a, b, Z)
+
+    def scattering_indicatrix_fun(self, c, d, e, x):
+        """
+        Compute the scattering indicatrix value.
+
+        :param c: Circumsolar intensity (scattering parameter) [-]
+        :type c: float
+        :param d: Circumsolar radius (scattering parameter) [-]
+        :type d: float
+        :param e: Backscattering effect (scattering parameter) [-]
+        :type e: float
+        :param x: angle (spherical angular distance or zenith, i.e. 0) [rad]
+        :type x: array of float or float
+        :return: Scattering indicatrix value [-], same shape as x
+        """
+        return 1 + c * (np.exp(d * x) - np.exp(d * np.pi / 2)) + e * (
+            np.cos(x)) ** 2
+
+    def get_sky_params(self, standard_sky):
+        """
+
+        :param standard_sky: Dataframe of length 1 with standard sky information
+        :return a: Horizon-zenith gradient (gradation parameter) [-]
+        :return b: Gradient intensity (gradation parameter) [-]
+        :return c: Circumsolar intensity (scattering parameter) [-]
+        :return d: Circumsolar radius (scattering parameter) [-]
+        :return e: Backscattering effect (scattering parameter) [-]
+        """
+
+        a = standard_sky['a'].values[0]
+        b = standard_sky['b'].values[0]
+        c = standard_sky['c'].values[0]
+        d = standard_sky['d'].values[0]
+        e = standard_sky['e'].values[0]
+
+        return a, b, c, d, e
+
+    def relative_radiance_fun(self, sky_type=None, az=None, el=None):
+        """
+
+        :return: relative quantity (radiance or luminance) with respect to
+                 value at the zenith
+        """
+
+        # Read the csv containing the descriptions of the 15 standard skies
+
+        pase_dir_path = Path(__file__).parents[2]
+        standard_skies = pd.read_csv(os.path.join(pase_dir_path,
+                                                  'INPUTS',
+                                                  'CIE_standard_skies.csv'))
+
+        # Extract the parameters of the desired sky type
+        if sky_type is None:
+            standard_sky = standard_skies.loc[standard_skies['Type'] == self.sky_type]
+        else:
+            standard_sky = standard_skies.loc[standard_skies['Type'] == sky_type]
+
+        # Sky model parameters
+        a, b, c, d, e = self.get_sky_params(standard_sky)
+
+        # Elevation to zenith (Sun)
+        Z_s = 90 - self.el_s  # [deg]
+
+        # Elevation to zenith (sky patch)
+        if el is None:
+            Z = 90 - self.el  # [deg]
+        else:
+            Z = 90 - el  # [deg]
+
+
+        # Spherical angular dist
+        if az is None:
+            chi = self.compute_sph_angular_dist(Z, Z_s, self.az, self.az_s)
+        else:
+            chi = self.compute_sph_angular_dist(Z, Z_s, az, self.az_s)
+
+        # Gradation
+        phi = self.compute_gradation(a, b, Z)
+        phi_zenith = self.compute_gradation(a, b, Z=0)  # TODO do not recompute each time !
+
+        # Scattering indicatrix
+        indicatrix = self.scattering_indicatrix_fun(c, d, e, chi)
+        indicatrix_zenith = self.scattering_indicatrix_fun(c, d, e, np.deg2rad(Z_s))  # TODO do not recompute each time !
+
+        # Relative luminance/radiance (called "rel_quantity" for genericity)
+        rel_quantity = phi * indicatrix / (phi_zenith * indicatrix_zenith)
+
+        return rel_quantity
+
+    def compute_rel_radiance(self, sky_type=None, az=None, el=None):
+        v_radiance_fun = np.vectorize(self.relative_radiance_fun)
+        return v_radiance_fun(sky_type, az, el)
+
+
 if __name__ == '__main__':
-    sky = ReinhartSky(MF=1)
-    sky.scatter_2D()
-    sky.scatter_2D(text_id=True)
-    sky.scatter_3D()
-    sky.scatter_3D(text_id=True)
+
+    profile_flag = False
+
+    if profile_flag:
+        MFs = [1, 2]
+        for MF in MFs:
+            profile_output = os.path.join('..', '..', 'OUTPUTS', 'profiling', f'cprofile_output_sky_model_MF{MF}.prof')
+            cProfile.run(f"ReinhartSky(MF={MF})", profile_output, sort='tottime')
+    else:
+        MF = 1
+
+        sky = ReinhartSky(MF=MF)
+        if MF == 1:
+            text_id = True
+        else:
+            text_id = False
+
+        if MF < 8:
+            sky.scatter_2D(text_id=text_id)
+            sky.scatter_3D(text_id=text_id)
+
+    sky.reinhart_patches['Relative radiance distribution'] = CIEStandardSky(sky.reinhart_patches,
+                               sun_az=147.67, sun_el=38.02, sky_type=15).rel_radiance_distribution
+
+    DHI = 100  # [W/m²] arbitrary value for example's sake
+    integral_rel_sky_radiance = (sky.reinhart_patches['Relative radiance distribution']
+                                 * sky.reinhart_patches['solid_angle_sr']).sum()
+    zenith_radiance = DHI/integral_rel_sky_radiance
+    sky.reinhart_patches['Absolute radiance distribution'] = (sky.reinhart_patches['Relative radiance distribution']
+                                                              * zenith_radiance)
+

@@ -18,6 +18,7 @@ from MODULES.PHOTOVOLTAICS.configuration import PV_Configuration_3D
 from MODULES.ENVIRONMENT.light import Sun_positions_sampled, Sun_positions, Light
 from MODULES.ENVIRONMENT.light import Ray_casting_scene
 from MODULES.ENVIRONMENT.mesh import Mesh
+from MODULES.ENVIRONMENT.sky_model import ReinhartSky
 from MODULES.PHOTOVOLTAICS.production import PV_Production
 from MODULES.CROPS.run_crop_simulations import run_crop_simu, visualize_map_of_a_variable
 
@@ -63,7 +64,7 @@ Sun_positions_complete = Sun_positions(Loc_1['Latitude'],
 # Instantiation of the 3D PV central
 PV_1_3Dconfig = PV_Configuration_3D(PV_params_dict,
                                     Sun_positions_samp.solar_vector,
-                                    visualization=True)  # !!!! Problem with rotation angle that are negative
+                                    visualization=False)  # !!!! Problem with rotation angle that are negative
 
 # Initiation of the object containing points of interest to compute light
 M = Mesh()
@@ -77,25 +78,30 @@ M.add_plane_ground_regular_meshes(Loc_1['Xmin_InterestZone'],
                                   Loc_1['dY_InterestZone'],
                                   flag="crop")
 
+# Discrete sky model
+discrete_sky = ReinhartSky(MF=Loc_1['MF']).reinhart_patches
+
 # Computation of sun and light data
 Light_instance = Light(WD.nyears_data, Sun_positions_complete)
 
-# Iniation and run of light ray casting model (direct and diffuse) with points of interest and scene
-L = Ray_casting_scene(mesh=M, geometry=PV_1_3Dconfig.PV_central_PD)
+# Instantiation of light ray casting model (direct and diffuse) with points of interest and scene
+L = Ray_casting_scene(mesh=M,
+                      geometry=PV_1_3Dconfig.PV_central_PD,
+                      discrete_sky=discrete_sky)
+
+# Run light ray casting model (direct and diffuse) with points of interest and scene
 L.get_light_maps(Sun_positions_samp.solar_vector,
-                 scheme=Loc_1['SkyDiscretizationScheme'],
-                 MF=Loc_1['MF'],
-                 n_small_suns=Loc_1['FibonacciSamples'],
                  visualization=False,
                  Sun_P_map_to_visualize=3)
 
 # Integration of irradiation along days
-L.get_daily_irradiation_map(Sun_positions_samp.SP, Light_instance.data, True,
-                            2005, 5)
+L.get_daily_irradiation_map(Sun_positions_samp.SP, Light_instance.data,
+                            visualization=True,
+                            year=2005, julian_day=5)
 
 L.visualize_direct_light_map(1)
 L.visualize_diffuse_light_map()
-L.visualize_daily_irrad_map(2007, 150)
+L.visualize_daily_irrad_map(2005, 15)
 
 
 ##############
@@ -120,7 +126,7 @@ agro_results = run_crop_simu(crop_config, option_2D, WD.nyears_daily_data,
 # Display spatialized dry yield
 if crop_config['CropModel'] == ('simple' or 'stics'):
     visualize_map_of_a_variable(crop_config, agro_results, 'Fresh_yield',
-                                PV_1_3Dconfig.PV_central_PD, M, 2006, 
+                                PV_1_3Dconfig.PV_central_PD, M, 2006,
                                 MM_DD='10-10', unit='g/m²')
 else:
     visualize_map_of_a_variable(crop_config, agro_results,'BM',
